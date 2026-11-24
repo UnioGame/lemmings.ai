@@ -1,6 +1,6 @@
 ---
 name: lemmings
-description: Deliver a repository change through Discover, Plan, Refine, Implement, and Verify, scaling from direct work to an independent reviewer or parallel workers in isolated worktrees. Use for coding tasks that benefit from delegation, independent review, or parallel implementation.
+description: Delivers a repository change through Discover, Plan, Refine, Implement, and Verify, scaling from direct work to an independent reviewer or parallel workers in isolated worktrees. Use for coding tasks that benefit from delegation, independent review, or parallel implementation.
 ---
 
 # Lemmings
@@ -28,6 +28,8 @@ Checks: <exact commands and the expected result>
 Context: <at most 10 items, one per line as `path#symbol: why`; point at sections, never paste docs or code>
 Stop: <done when ...; return blocked when ...>
 ```
+
+When a project skill owns the area, cite the one reference file or section that applies (`.agents/skills/<skill>/references/<topic>.md#<section>: why`), not the skill as a whole: an agent that loads a skill to orient itself pays for every section it does not need.
 
 Aim for under 4 KB (`contextPolicy.targetBytes`); at 16 KB (`ceilingBytes`) split the task or move content into files the brief references. `lemmings brief check <file>` prints size and shape warnings; they are advice for you, not a gate. Risks go into Acceptance or Checks only when a check covers them. A long command is run once and read at the end; never tell an agent to poll or wait in a loop.
 
