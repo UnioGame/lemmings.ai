@@ -29,6 +29,13 @@ class InstallTests(HermeticTest):
                 front = agent.read_text(encoding="utf-8").split("---", 2)[1].splitlines()
                 self.assertIn(f"model: {model}", front)
                 self.assertIn(f"effort: {effort}", front)
+        for role, tier in (("worker", "pro"), ("worker-strong", "pro"),
+                           ("reviewer", "pro"), ("explorer", "flash")):
+            with self.subTest(antigravity_role=role):
+                agent = repo / ".agents" / "agents" / f"lemmings-antigravity-{role}.md"
+                front = agent.read_text(encoding="utf-8").split("---", 2)[1].splitlines()
+                self.assertIn(f"model: {tier}", front)
+                self.assertIn("subagent: true", front)
         self.assertFalse((repo / ".codex" / "agents" / "lemmings-validator.toml").exists())
 
     def test_install_syncs_configured_agents(self):

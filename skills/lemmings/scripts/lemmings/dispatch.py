@@ -1,4 +1,4 @@
-"""Run one Lemmings role on another host CLI (Codex, Claude Code, OpenCode).
+"""Run one Lemmings role on another host CLI (Codex, Claude Code, Antigravity, OpenCode).
 
 The manager decides what to dispatch and reads the returned report. This module
 only builds a safe command line, enforces a deadline, records the run, and
@@ -23,7 +23,8 @@ from typing import Any, Mapping
 from .agents import ROLES, default_agent, load_agents, native_name
 from .gitutil import HelperError, load_config, state_dir, toplevel
 
-HOSTS = ("native", "codex", "claude", "opencode")
+HOSTS = ("native", "codex", "claude", "antigravity", "opencode")
+HOST_EXECUTABLES = {"codex": "codex", "claude": "claude", "antigravity": "agy", "opencode": "opencode"}
 READ_ONLY = {"reviewer", "explorer"}
 MAX_OUTPUT = 16 * 1024 * 1024
 DEFAULT_TIMEOUT = 1800
@@ -113,6 +114,13 @@ def build_command(route: Mapping[str, Any], role: str, cwd: Path, run_dir: Path)
         argv = ["claude", "-p", "--safe-mode", "--no-session-persistence", "--output-format", "json",
                 "--permission-mode", "dontAsk", "--tools", ",".join(tools),
                 "--disallowedTools", ",".join(deny), "--settings", str(settings)]
+        if model:
+            argv += ["--model", str(model)]
+        if effort:
+            argv += ["--effort", str(effort)]
+    elif host == "antigravity":
+        argv = ["agy", "--input-format", "stream-json", "--output-format", "stream-json",
+                "--disable-slash-commands", "--sandbox", "--mode", "plan" if reader else "auto"]
         if model:
             argv += ["--model", str(model)]
         if effort:
@@ -231,6 +239,22 @@ def parse_output(host: str, stdout: str, report_file: Path | None = None) -> dic
                 texts.append(str(item.get("text") or ""))
             if value.get("type") == "turn.completed" and isinstance(value.get("usage"), Mapping):
                 add_usage(value["usage"])
+        elif host == "antigravity":
+            if value.get("event") == "result" and isinstance(value.get("result"), Mapping):
+                res = value["result"]
+                if isinstance(res.get("response"), str) and res["response"]:
+                    texts.append(res["response"])
+                if isinstance(res.get("usage"), Mapping):
+                    add_usage(res["usage"])
+                if res.get("status") == "ERROR" or res.get("error"):
+                    errors.append(str(res.get("error") or res.get("status")))
+            elif "status" in value and isinstance(value.get("response"), str):
+                if value["response"]:
+                    texts.append(value["response"])
+                if isinstance(value.get("usage"), Mapping):
+                    add_usage(value["usage"])
+                if value.get("status") == "ERROR" or value.get("error"):
+                    errors.append(str(value.get("error") or value.get("status")))
         elif host == "opencode":
             part = value.get("part") or {}
             if value.get("type") == "text" and part.get("text"):
@@ -257,7 +281,7 @@ def model_confirmed(requested: str | None, observed: list[str]) -> bool | None:
         return None
     wanted = requested.split("/")[-1].casefold()
     names = [item.split("/")[-1].casefold() for item in observed]
-    if wanted in names:
+    if wanted in names or any(name.startswith(wanted + "-") for name in names):
         return True
     return wanted in CLAUDE_ALIASES and any(wanted in name for name in names)
 
@@ -329,7 +353,9 @@ def dispatch(repo: Path, role: str | None, brief: str, *, agent: str | None = No
             continue
         log = run_dir / f"output-{index}.log"
         started = time.monotonic()
-        exit_code, timed_out = _run_process([executable, *command["argv"][1:]], command["env"], cwd, prompt, log, timeout)
+        stdin_payload = (json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
+                         if route["host"] == "antigravity" else prompt)
+        exit_code, timed_out = _run_process([executable, *command["argv"][1:]], command["env"], cwd, stdin_payload, log, timeout)
         attempt.update(exitCode=exit_code, timedOut=timed_out, elapsedSeconds=round(time.monotonic() - started, 1))
         if timed_out or exit_code:
             attempt["error"] = "timed out" if timed_out else f"exit code {exit_code}"

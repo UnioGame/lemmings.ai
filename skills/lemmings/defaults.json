@@ -33,6 +33,23 @@
     "claude-explorer": {
       "role": "explorer", "for": ["claude"], "host": "claude", "model": "haiku", "effort": "medium",
       "default": true, "use": "Focused read-only codebase questions"
+    },
+    "antigravity-worker": {
+      "role": "worker", "for": ["antigravity"], "host": "antigravity", "model": "gemini-4-neon", "effort": "medium",
+      "default": true, "escalateTo": "antigravity-worker-strong",
+      "use": "Everyday implementation, tests, and repairs"
+    },
+    "antigravity-worker-strong": {
+      "role": "worker", "for": ["antigravity"], "host": "antigravity", "model": "gemini-4-neon", "effort": "high",
+      "use": "Hard or cross-cutting changes; takes over when antigravity-worker cannot finish"
+    },
+    "antigravity-reviewer": {
+      "role": "reviewer", "for": ["antigravity"], "host": "antigravity", "model": "gemini-4-neon", "effort": "high",
+      "default": true, "use": "Independent candidate and plan review"
+    },
+    "antigravity-explorer": {
+      "role": "explorer", "for": ["antigravity"], "host": "antigravity", "model": "gemini-4-hydrogen", "effort": "medium",
+      "default": true, "use": "Focused read-only codebase questions"
     }
   }
 }

@@ -21,7 +21,7 @@ class PackageTests(HermeticTest):
         import install
         import lemmings
         versions.update(helper=lemmings.__version__, installer=install.VERSION)
-        self.assertEqual({"6.8.0"}, set(versions.values()), versions)
+        self.assertEqual({"6.9.0"}, set(versions.values()), versions)
 
     def test_agent_toml_is_generated_from_markdown(self):
         process = subprocess.run([sys.executable, str(ROOT / "scripts" / "build_agents.py"), "--check"],
@@ -65,21 +65,25 @@ class PackageTests(HermeticTest):
             self.assertIn(fallback, text)
 
     def test_python_free_install_ships_ready_agents(self):
-        """The Claude plugin and a copied Codex install need no generation step."""
+        """The Claude plugin and copied Codex or Antigravity installs need no generation step."""
         sys.path.insert(0, str(SKILL / "scripts"))
         from lemmings.agents import load_agents
         shipped = load_agents({})
         for name, agent in shipped.items():
-            suffix = ".md" if agent["host"] == "claude" else ".toml"
-            path = ROOT / "agents" / f"lemmings-{name}{suffix}"
+            if agent["host"] == "antigravity":
+                path = ROOT / ".agents" / "agents" / f"lemmings-{name}.md"
+            else:
+                suffix = ".md" if agent["host"] == "claude" else ".toml"
+                path = ROOT / "agents" / f"lemmings-{name}{suffix}"
             self.assertTrue(path.is_file(), path)
             self.assertIn(agent["model"], path.read_text(encoding="utf-8"))
         for manifest in (ROOT / ".claude-plugin" / "plugin.json", ROOT / ".codex-plugin" / "plugin.json"):
             text = manifest.read_text(encoding="utf-8")
             self.assertNotIn("hooks", text)
             self.assertNotIn("python", text.lower())
-        for path in (ROOT / "agents").iterdir():
-            self.assertNotIn("run.py", path.read_text(encoding="utf-8"))
+        for directory in (ROOT / "agents", ROOT / ".agents" / "agents"):
+            for path in directory.iterdir():
+                self.assertNotIn("run.py", path.read_text(encoding="utf-8"))
 
     def test_no_hooks_are_shipped(self):
         self.assertFalse((ROOT / "hooks").exists())
@@ -89,5 +93,5 @@ class PackageTests(HermeticTest):
         process = subprocess.run([sys.executable, str(SKILL / "scripts" / "run.py"), "doctor", "--repo", str(repo)],
                                  capture_output=True, text=True, encoding="utf-8")
         result = json.loads(process.stdout)
-        self.assertEqual("6.8.0", result["version"])
+        self.assertEqual("6.9.0", result["version"])
         self.assertEqual({"worker", "reviewer", "explorer"}, {row["role"] for row in result["agents"]})

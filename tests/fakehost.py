@@ -1,4 +1,4 @@
-"""Stand-in for the codex, claude, and opencode CLIs used by dispatch tests."""
+"""Stand-in for the codex, claude, agy, and opencode CLIs used by dispatch tests."""
 import json
 import os
 import sys
@@ -29,6 +29,14 @@ elif host == "codex":
     print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 7, "cached_input_tokens": 2, "output_tokens": 3}}))
     with open(args[args.index("--output-last-message") + 1], "w", encoding="utf-8") as output:
         output.write(report)
+elif host == "agy":
+    effort = args[args.index("--effort") + 1] if "--effort" in args else None
+    observed = f"{model}-{effort}" if effort and not model.endswith(f"-{effort}") and mode != "mismatch" else model
+    print(json.dumps({"event": "init", "conversation_id": "conv-1", "init": {"model": observed, "cwd": "."}}))
+    print(json.dumps({"event": "result", "result": {
+        "conversation_id": "conv-1", "status": "SUCCESS", "response": report,
+        "usage": {"input_tokens": 9, "output_tokens": 4, "thinking_tokens": 2, "total_tokens": 15}
+    }}))
 else:
     for chunk in (report[:5], report[5:]):
         print(json.dumps({"type": "text", "part": {"text": chunk}}))

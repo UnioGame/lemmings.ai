@@ -98,21 +98,22 @@ At every status change:
 
 Roles are worker (writes within owned paths), reviewer (read-only), and explorer (read-only). Agents never delegate further.
 
-**Which agents exist.** Lemmings ships ready-to-use agents for both hosts, and they are yours to use with no setup:
+**Which agents exist.** Lemmings ships ready-to-use agents for Codex, Claude Code, and Antigravity, and they are yours to use with no setup:
 
 | Your host | Worker (default) | Escalation worker | Reviewer | Explorer |
 | --- | --- | --- | --- | --- |
 | Codex | `lemmings-codex-worker` (gpt-6.2-sol, medium) | `lemmings-codex-worker-strong` (gpt-6.2-sol, high) | `lemmings-codex-reviewer` (gpt-6.2-sol, high) | `lemmings-codex-explorer` (gpt-6-luna, medium) |
 | Claude Code | `lemmings-claude-worker` (sonnet, medium) | `lemmings-claude-worker-strong` (opus, high) | `lemmings-claude-reviewer` (opus, medium) | `lemmings-claude-explorer` (haiku, medium) |
+| Antigravity | `lemmings-antigravity-worker` (gemini-4-neon, medium) | `lemmings-antigravity-worker-strong` (gemini-4-neon, high) | `lemmings-antigravity-reviewer` (gemini-4-neon, high) | `lemmings-antigravity-explorer` (gemini-4-hydrogen, medium) |
 
 A project may add or override agents in `.agents/lemmings.json` → `agents`. Each agent has a `role`, a `host` and `model`, a `use` text that says what it is good at, and `for`, the manager hosts that may use it. It may also have `default: true`, `escalateTo` (a stronger agent of the same role), `maxTurns` (turn budget of its native subagent, default 25 explorer, 40 reviewer, 80 worker), and `instructions` (up to 600 characters appended to the role prompt, for a narrow specialty). Use only agents whose `for` includes your host. `lemmings agents list` prints the effective set. Without the helper, read `defaults.json` in this skill and `.agents/lemmings.json` yourself: project agents override shipped ones by name, and `"defaults": false` drops the shipped ones.
 
-Use an Astra model only when the user explicitly requests Astra, including during escalation.
+Use an Astra or Carbon model only when the user explicitly requests it, including during escalation.
 
 **Choosing.** For each brief, pick the agent whose `use` best fits the work; otherwise use the role's default for your host. Name the chosen agent in the brief and in your report. Never swap in a different model silently; if the chosen agent cannot run, say so.
 
 **Running.**
-- If the agent's host is `native`, or is your own host (`codex` inside Codex, `claude` inside Claude Code) and the agent has no Codex `profile`, start the native subagent `lemmings-<name>`. `lemmings agents sync` generates it with the pinned model.
+- If the agent's host is `native`, or is your own host (`codex` inside Codex, `claude` inside Claude Code, `antigravity` inside Antigravity) and the agent has no Codex `profile`, start the native subagent `lemmings-<name>`. `lemmings agents sync` generates it with the pinned model (or subagent tier on Antigravity; use `dispatch` when exact `agy` model/effort pinning is required).
 - Otherwise run `lemmings dispatch --agent <name> --brief <file>`, which starts that host's CLI. If a shipped model is unavailable on your account, report it and ask the user which model to assign; do not fall back silently. See [references/helper.md](references/helper.md).
 - **Without Python:** the shipped agents are already installed as native subagents, either through the plugin's `agents/` directory or through copied agent files, so the default pipeline runs unchanged. A project agent needs its file from `agents sync`; if that file is missing, and for any agent that needs `dispatch`, tell the user and ask which installed agent to use instead.
 
@@ -130,7 +131,7 @@ The skill works without Python. When Python 3.10+ is available, `python <this sk
 - `doctor`: host CLIs and configured role routes;
 - `workspace create|list|remove|estimate`: isolated worktrees or clones with safe removal;
 - `scope`: changed paths against owned and forbidden rules;
-- `dispatch`: a role on Codex, Claude Code, or OpenCode with a deadline, a run log, and a model identity check.
+- `dispatch`: a role on Codex, Claude Code, Antigravity, or OpenCode with a deadline, a run log, and a model identity check.
 
 Details: [references/helper.md](references/helper.md). Large game repositories: [references/game-projects.md](references/game-projects.md).
 

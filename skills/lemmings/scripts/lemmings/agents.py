@@ -15,9 +15,10 @@ from typing import Any, Mapping
 from .gitutil import HelperError
 
 ROLES = ("worker", "reviewer", "explorer")
-HOSTS = ("native", "codex", "claude", "opencode")
+HOSTS = ("native", "codex", "claude", "antigravity", "opencode")
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-MANAGERS = ("codex", "claude")
+MANAGERS = ("codex", "claude", "antigravity")
+ANTIGRAVITY_TIERS = ("inherit", "flash_lite", "flash", "pro")
 ROLE_TEMPLATES = Path(__file__).resolve().parents[2] / "roles"
 DEFAULTS = Path(__file__).resolve().parents[2] / "defaults.json"
 ROLE_TURNS = {"explorer": 25, "reviewer": 40, "worker": 80}  # default maxTurns of a native Claude Code subagent
@@ -39,7 +40,7 @@ def _normalize(name: str, value: Any, source: str) -> dict[str, Any]:
         if str(agent.get(key) or "").startswith("-"):
             raise HelperError(f"agent {name}: invalid {key}")
     if agent["host"] == "native" and (agent.get("model") or agent.get("effort")):
-        raise HelperError(f"agent {name}: a native agent cannot pin a model; name the host (codex or claude) instead")
+        raise HelperError(f"agent {name}: a native agent cannot pin a model; name the host (codex, claude, or antigravity) instead")
     if agent["host"] == "opencode" and agent.get("model") and "/" not in agent["model"]:
         raise HelperError(f"agent {name}: OpenCode models use provider/model")
     turns = agent.get("maxTurns")
@@ -50,7 +51,7 @@ def _normalize(name: str, value: Any, source: str) -> dict[str, Any]:
         raise HelperError(f"agent {name}: instructions must be a non-empty string of at most {MAX_INSTRUCTIONS} characters")
     for item in agent.get("fallback") or []:
         if not isinstance(item, Mapping) or item.get("host") not in HOSTS[1:]:
-            raise HelperError(f"agent {name}: each fallback needs host codex, claude, or opencode")
+            raise HelperError(f"agent {name}: each fallback needs host codex, claude, antigravity, or opencode")
     return agent
 
 
@@ -176,13 +177,60 @@ def render_codex(role: str, name: str, description: str, model: str | None = Non
     return "\n".join(lines) + f'\ndeveloper_instructions = """\n{_body(body, instructions)}\n"""\n'
 
 
+def antigravity_tier(model: str | None) -> str:
+    """Map a configured Antigravity model slug to a valid native subagent model tier."""
+    if not model:
+        return "inherit"
+    low = model.split("/")[-1].strip().casefold()
+    if low in ANTIGRAVITY_TIERS:
+        return low
+    if "flash-lite" in low or "flash_lite" in low or "haiku" in low:
+        return "flash_lite"
+    if "hydrogen" in low or "flash" in low or "sonnet" in low:
+        return "flash"
+    if any(token in low for token in ("neon", "carbon", "pro", "opus", "orchestrator")):
+        return "pro"
+    return "inherit"
+
+
+def render_antigravity(role: str, name: str, description: str, model: str | None = None, effort: str | None = None,
+                       note: str | None = None, instructions: str | None = None) -> str:
+    meta, body = _template(role)
+    writes = "Edit" in meta["tools"]
+    tools = ["read_file", "edit_file", "write_file", "run_command", "send_message"] if writes else [
+        "read_file", "run_command", "send_message"
+    ]
+    tier = antigravity_tier(model)
+    lines = [
+        "---",
+        f"name: {name}",
+        f"description: {json.dumps(description, ensure_ascii=False)}",
+        "mainAgent: false",
+        "subagent: true",
+        f"model: {tier}",
+        "commandExecutionPolicy: sandbox",
+        "tools:",
+        *[f"  - {tool}" for tool in tools],
+        "---",
+        "",
+    ]
+    if note:
+        lines.append(f"<!-- {note} -->")
+    if model or effort:
+        details = ", ".join(part for part in (f"model={model}" if model else "", f"effort={effort}" if effort else "") if part)
+        lines.append(f"<!-- Configured Antigravity CLI route: {details} (native subagent tier: {tier}) -->")
+    if note or model or effort:
+        lines.append("")
+    return "\n".join(lines) + _body(body, instructions) + "\n"
+
+
 def _description(agent: Mapping[str, Any]) -> str:
     text = _template(agent["role"])[0]["description"]
     return f"{text} Use for: {agent['use']}" if agent.get("use") else text
 
 
 def planned_files(repo: Path, agents: Mapping[str, Mapping[str, Any]]) -> dict[Path, str]:
-    """Native subagent definitions for every named agent that runs on Codex or Claude Code."""
+    """Native subagent definitions for every named agent that runs on Codex, Claude Code, or Antigravity."""
     files: dict[Path, str] = {}
     for agent in agents.values():
         name, description = native_name(agent), _description(agent)
@@ -194,6 +242,10 @@ def planned_files(repo: Path, agents: Mapping[str, Mapping[str, Any]]) -> dict[P
             files[repo / ".claude" / "agents" / f"{name}.md"] = render_claude(
                 agent["role"], name, description, agent.get("model"), GENERATED, max_turns(agent),
                 agent.get("instructions"), effort=agent.get("effort"))
+        if runs_natively_on(agent, "antigravity"):
+            files[repo / ".agents" / "agents" / f"{name}.md"] = render_antigravity(
+                agent["role"], name, description, agent.get("model"), agent.get("effort"), GENERATED,
+                agent.get("instructions"))
     return files
 
 
@@ -212,7 +264,11 @@ def sync(repo: Path, agents: Mapping[str, Mapping[str, Any]], check: bool = Fals
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8", newline="\n")
             written.append(str(path))
-    for directory, pattern in ((repo / ".codex" / "agents", "lemmings-*.toml"), (repo / ".claude" / "agents", "lemmings-*.md")):
+    for directory, pattern in (
+        (repo / ".codex" / "agents", "lemmings-*.toml"),
+        (repo / ".claude" / "agents", "lemmings-*.md"),
+        (repo / ".agents" / "agents", "lemmings-*.md"),
+    ):
         for path in directory.glob(pattern) if directory.is_dir() else []:
             if path not in wanted and GENERATED in path.read_text(encoding="utf-8", errors="replace"):
                 stale.append(str(path))
@@ -235,5 +291,5 @@ def describe(agents: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
                          "maxTurns": max_turns(agent),
                          "escalation": escalation_chain(agents, agent["name"]) if agent["name"] in agents else [agent["name"]],
                          "nativeSubagent": (native_name(agent) if agent["name"] in agents else f"lemmings-{role}")
-                         if runs_natively_on(agent, "codex") or runs_natively_on(agent, "claude") else None})
+                         if any(runs_natively_on(agent, host) for host in MANAGERS) else None})
     return rows

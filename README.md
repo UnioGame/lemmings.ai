@@ -128,7 +128,7 @@ claude plugin install lemmings@unigame-ai
 
 For a local checkout, use `claude --plugin-dir .`. The plugin provides `/lemmings:lemmings` and the `lemmings-worker`, `lemmings-reviewer`, and `lemmings-explorer` agents.
 
-### Codex or a repository-local install
+### Codex, Antigravity, or a repository-local install
 
 From this package, with Python 3.10+:
 
@@ -138,7 +138,7 @@ python skills/lemmings/scripts/install.py --repo <your-repository>
 ./scripts/install.ps1 -Repo <your-repository>
 ```
 
-This copies the skill to `<repo>/.agents/skills/lemmings` and the Codex agents to `<repo>/.codex/agents/`. If the install fails, it restores the previous files. Without Python, copy `skills/lemmings/` and the matching files from `agents/` yourself.
+This copies the skill to `<repo>/.agents/skills/lemmings` and syncs native agent definitions to `<repo>/.codex/agents/`, `<repo>/.claude/agents/`, and `<repo>/.agents/agents/` (which Antigravity discovers automatically in the App, IDE, and `agy` CLI). If the install fails, it restores the previous files. Without Python, copy `skills/lemmings/` and the matching files from `agents/` (Codex/Claude) or `.agents/agents/` (Antigravity) yourself.
 
 ## Using it
 
@@ -164,10 +164,13 @@ Lemmings works right after installation with these shipped agents (`skills/lemmi
 | --- | --- | --- | --- | --- |
 | Codex | gpt-6.2-sol, medium | gpt-6.2-sol, high | gpt-6.2-sol, high | gpt-6-luna, medium |
 | Claude Code | sonnet, medium | opus, high | opus, medium | haiku, medium |
+| Antigravity | gemini-4-neon, medium | gemini-4-neon, high | gemini-4-neon, high | gemini-4-hydrogen, medium |
 
 To change or extend them, add agents to `.agents/lemmings.json`, where project agents override shipped ones by name. Set `"defaults": false` to drop the shipped set entirely.
 
-The Codex worker escalates to `codex-worker-strong`. Use Astra only when the user explicitly requests it.
+The Codex worker escalates to `codex-worker-strong`, and the Antigravity worker escalates to `antigravity-worker-strong`. Use Astra (Codex) or Carbon (`gemini-4-carbon`, Antigravity) only when the user explicitly requests them, including during escalation.
+
+In Antigravity, native subagents in `.agents/agents/lemmings-<name>.md` use Antigravity's supported subagent tiers (`gemini-4-neon` → `pro`, `gemini-4-hydrogen` → `flash`) so the host loader accepts them directly; when exact `agy` `--model`/`--effort` pinning is needed (or for an explicitly requested Carbon run), use `lemmings dispatch --agent <name>`.
 
 You can also define several named agents per role in `.agents/lemmings.json`, each with its own host and model, a `use` note that says what it is good at, and an optional `escalateTo` agent that takes over when it fails:
 
@@ -186,8 +189,8 @@ You can also define several named agents per role in `.agents/lemmings.json`, ea
 
 - **Choosing.** For each brief, the manager picks the agent whose `use` fits the work, or the role's `default`, and names it in the brief and in the report. Reviewers work the same way: the default reviewer, plus any reviewer whose `use` matches a material risk.
 - **Escalation.** When an agent reports blocked, fails to resolve the same check or finding after two repair rounds, or keeps failing to run, the manager stops it. The `escalateTo` agent then gets a fresh session in the same worktree, with the brief and a short handoff (HEAD, what was tried, failing checks, open findings). Every escalation is reported, and the task stops with a blocker when the chain ends. In the example, if `deepseek` cannot finish, `luna-max` takes over.
-- **Pinned models for native subagents.** `lemmings agents sync` writes `.codex/agents/lemmings-<name>.toml` (with `model` and `model_reasoning_effort`) and `.claude/agents/lemmings-<name>.md` (with `model` and configured `effort`) for agents that run on the manager's own host. The installer runs it, and `doctor` warns when the files are out of date.
-- **Other hosts.** An agent on another host, or a Codex agent with a `profile`, runs through `lemmings dispatch --agent <name>`. It starts a fresh `codex exec`, `claude -p`, or `opencode run` session with that CLI's own login. Reviewers and explorers are read-only, and every run has a deadline and is recorded under `<git-common-dir>/lemmings/runs/`. The helper checks which model actually answered and reports a mismatch as an error. The per-agent `fallback` routes are only a transport retry, used when a CLI is missing, fails, or times out.
+- **Pinned models for native subagents.** `lemmings agents sync` writes `.codex/agents/lemmings-<name>.toml` (with `model` and `model_reasoning_effort`), `.claude/agents/lemmings-<name>.md` (with `model` and configured `effort`), and `.agents/agents/lemmings-<name>.md` (Antigravity custom subagents with `model` mapped to Antigravity's native tiers `flash_lite`/`flash`/`pro`/`inherit`) for agents that run on the manager's own host. The installer runs it, and `doctor` warns when the files are out of date.
+- **Other hosts.** An agent on another host, a Codex agent with a `profile`, or an Antigravity agent requiring exact `--model`/`--effort` pinning runs through `lemmings dispatch --agent <name>`. It starts a fresh `codex exec`, `claude -p`, `agy`, or `opencode run` session with that CLI's own login. Reviewers and explorers are read-only, and every run has a deadline and is recorded under `<git-common-dir>/lemmings/runs/`. The helper checks which model actually answered and reports a mismatch as an error. The per-agent `fallback` routes are only a transport retry, used when a CLI is missing, fails, or times out.
 
 `lemmings agents list` shows every agent, its default flag, and its escalation chain. Full reference: [references/helper.md](skills/lemmings/references/helper.md#agents).
 
@@ -202,7 +205,7 @@ Telemetry is offline and optional. It never runs during the task and never adds 
 | Source | Recorded in | Read by |
 | --- | --- | --- |
 | Cross-host runs (`lemmings dispatch`) | `<git-common-dir>/lemmings/runs/<id>/result.json`: role, host, requested and observed model, verdict, tokens, time, fallback | `lemmings-telemetry` |
-| Native subagents (the default) | Only the host's own transcripts (Claude Code `~/.claude/projects/`, Codex `~/.codex/sessions/`) | Not yet summarized |
+| Native subagents (the default) | Only the host's own transcripts (Claude Code `~/.claude/projects/`, Codex `~/.codex/sessions/`, Antigravity `~/.gemini/antigravity/brain/`) | Not yet summarized |
 | Task journal | `docs/tasks/TASKS.md` and `<ID>.md` logs: status, repairs, escalations, lead time | `lemmings-telemetry`, `lemmings tasks list` |
 | Benchmark runs | `observation.json` in the benchmark repository | `lemmings_bench report` |
 
@@ -221,7 +224,7 @@ Token usage of native subagents is not recorded yet. Parsing host transcripts is
 
 ```text
 python -m pytest -q
-python scripts/build_agents.py        # regenerate agents/* from skills/lemmings/roles/*.md
+python scripts/build_agents.py        # regenerate agents/* and .agents/agents/* from skills/lemmings/roles/*.md
 ```
 
 Release notes: [Documentation~/releases](Documentation~/releases/).

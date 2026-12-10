@@ -32,7 +32,7 @@ def _version(command: list[str]) -> str | None:
 def doctor(repo: Path) -> dict[str, Any]:
     repo = toplevel(repo)
     config = load_config(repo)
-    hosts = {name: _version([name, "--version"]) for name in ("codex", "claude", "opencode")}
+    hosts = {name: _version([executable, "--version"]) for name, executable in dispatch.HOST_EXECUTABLES.items()}
     result: dict[str, Any] = {"version": __version__, "python": sys.version.split()[0],
                               "git": git(repo, "--version").stdout.strip(), "repo": str(repo),
                               "config": CONFIG_PATH if (repo / CONFIG_PATH).is_file() else None, "hosts": hosts}
@@ -44,7 +44,7 @@ def doctor(repo: Path) -> dict[str, Any]:
     problems = []
     for row in rows:
         needed = [row["host"], *[item["host"] for item in configured.get(row["name"], {}).get("fallback") or []]]
-        missing = [host for host in needed if host != "native" and not hosts.get(host)]
+        missing = [dispatch.HOST_EXECUTABLES.get(host, host) for host in needed if host != "native" and not hosts.get(host)]
         if missing:
             problems.append(f"agent {row['name']} needs {', '.join(missing)} on PATH")
     unknown = sorted(set(config) - KNOWN_CONFIG_KEYS)
@@ -78,7 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     team = commands.add_parser("agents", help="named workers, reviewers, and explorers").add_subparsers(dest="action", required=True)
     team.add_parser("list", parents=[common], help="agents, defaults, escalation chains, and native subagent names")
-    sync = team.add_parser("sync", parents=[common], help="write native Codex/Claude subagent files for configured agents")
+    sync = team.add_parser("sync", parents=[common], help="write native Codex/Claude/Antigravity subagent files for configured agents")
     sync.add_argument("--check", action="store_true", help="only report files that are out of date")
 
     journal = commands.add_parser("tasks", help="task journal: index table plus one file per task").add_subparsers(

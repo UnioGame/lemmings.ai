@@ -16,7 +16,7 @@ class DispatchTests(HermeticTest):
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
         script = Path(__file__).with_name("fakehost.py")
-        for host in ("codex", "claude", "opencode"):
+        for host in ("codex", "claude", "agy", "opencode"):
             if os.name == "nt":
                 line = '@"' + sys.executable + '" "' + str(script) + '" ' + host + " %*\r\n"
                 (self.bin / f"{host}.cmd").write_text(line, encoding="utf-8")
@@ -68,6 +68,31 @@ class DispatchTests(HermeticTest):
         self.assertEqual("workspace-write", args[args.index("--sandbox") + 1])
         self.assertEqual("work", args[args.index("--profile") + 1])
         self.assertEqual(7, result["usage"]["input_tokens"])
+
+    def test_antigravity_reviewer_is_read_only_and_reports_verdict(self):
+        self.configure({"reviewer": {"host": "antigravity", "model": "gemini-4-neon", "effort": "high"}})
+        result = dispatch.dispatch(self.repo, "reviewer", "Goal: review the diff")
+        self.assertTrue(result["ok"], result)
+        self.assertEqual("Accepted", result["verdict"])
+        self.assertTrue(result["modelConfirmed"])
+        self.assertEqual(["gemini-4-neon-high"], result["observedModels"])
+        self.assertEqual(9, result["usage"]["input_tokens"])
+        args = self.calls()[0]["args"]
+        self.assertEqual("plan", args[args.index("--mode") + 1])
+        self.assertIn("--sandbox", args)
+        self.assertEqual("gemini-4-neon", args[args.index("--model") + 1])
+        self.assertEqual("high", args[args.index("--effort") + 1])
+        sent = json.loads(self.calls()[0]["prompt"])
+        self.assertEqual("user", sent["event"])
+        self.assertIn("Goal: review the diff", sent["message"]["content"])
+
+    def test_antigravity_worker_uses_auto_mode(self):
+        self.configure({"worker": {"host": "antigravity", "model": "gemini-4-neon", "effort": "medium"}})
+        result = dispatch.dispatch(self.repo, "worker", "Goal: build")
+        self.assertTrue(result["ok"], result)
+        self.assertEqual("status: done", result["report"])
+        args = self.calls()[0]["args"]
+        self.assertEqual("auto", args[args.index("--mode") + 1])
 
     def test_opencode_explorer_concatenates_text(self):
         self.configure({"explorer": {"host": "opencode", "model": "openrouter/deepseek-v4"}})
@@ -148,6 +173,11 @@ class DispatchTests(HermeticTest):
         claude_cmd = result["attempts"][0]["argv"]
         self.assertEqual("opus", claude_cmd[claude_cmd.index("--model") + 1])
         self.assertEqual("medium", claude_cmd[claude_cmd.index("--effort") + 1])
+        agy_result = dispatch.dispatch(self.repo, "reviewer", "Goal: x", manager="antigravity", dry_run=True)
+        self.assertEqual("antigravity-reviewer", agy_result["agent"])
+        agy_cmd = agy_result["attempts"][0]["argv"]
+        self.assertEqual("gemini-4-neon", agy_cmd[agy_cmd.index("--model") + 1])
+        self.assertEqual("high", agy_cmd[agy_cmd.index("--effort") + 1])
 
     def test_invalid_override(self):
         with self.assertRaises(HelperError):
@@ -156,5 +186,7 @@ class DispatchTests(HermeticTest):
     def test_model_confirmation(self):
         self.assertTrue(dispatch.model_confirmed("opus", ["claude-opus-5"]))
         self.assertTrue(dispatch.model_confirmed("openai/gpt-6-sol", ["gpt-6-sol"]))
+        self.assertTrue(dispatch.model_confirmed("gemini-4-neon", ["gemini-4-neon-medium"]))
+        self.assertFalse(dispatch.model_confirmed("gemini-4-neon", ["gemini-4-carbon-high"]))
         self.assertFalse(dispatch.model_confirmed("gpt-6-sol", ["gpt-6-luna"]))
         self.assertIsNone(dispatch.model_confirmed("gpt-6-sol", []))

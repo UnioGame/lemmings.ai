@@ -8,7 +8,7 @@ python .agents/skills/lemmings/scripts/run.py <command> [--repo PATH] ...
 
 ## doctor
 
-`doctor` reports Python, Git, and which host CLIs (`codex`, `claude`, `opencode`) are on PATH. It also lists the configured agents and flags agents whose host is missing, as well as native agent files that `agents sync` has not updated. `warnings` lists keys of `.agents/lemmings.json` that this version does not read (for example the removed `invocationBudgets`), so stale settings do not look like active limits.
+`doctor` reports Python, Git, and which host CLIs (`codex`, `claude`, `agy`, `opencode`) are on PATH. It also lists the configured agents and flags agents whose host is missing, as well as native agent files that `agents sync` has not updated. `warnings` lists keys of `.agents/lemmings.json` that this version does not read (for example the removed `invocationBudgets`), so stale settings do not look like active limits.
 
 ## brief
 
@@ -18,7 +18,7 @@ python .agents/skills/lemmings/scripts/run.py <command> [--repo PATH] ...
 ## agents
 
 - `agents list` shows every agent with its role, turn budget (`maxTurns`), host, model, `use`, default flag, escalation chain, and native subagent name.
-- `agents sync [--check]` writes a native subagent definition for each configured agent that runs on Codex or Claude Code. For Codex this is `.codex/agents/lemmings-<name>.toml` with `model` and `model_reasoning_effort`; for Claude Code it is `.claude/agents/lemmings-<name>.md` with `model`, configured `effort`, and `maxTurns` (the agent's own value, else 25 explorer, 40 reviewer, 80 worker). An agent's `instructions` text is appended to its role prompt in both. Codex has no turn limit in its agent files; use the `dispatch` deadline there. It also removes stale generated files. Files it did not generate are never overwritten. The installer runs `agents sync` automatically; run it again after editing `.agents/lemmings.json`.
+- `agents sync [--check]` writes a native subagent definition for each configured agent that runs on Codex, Claude Code, or Antigravity. For Codex this is `.codex/agents/lemmings-<name>.toml` with `model` and `model_reasoning_effort`; for Claude Code it is `.claude/agents/lemmings-<name>.md` with `model`, configured `effort`, and `maxTurns` (the agent's own value, else 25 explorer, 40 reviewer, 80 worker); for Antigravity it is `.agents/agents/lemmings-<name>.md` with `subagent: true`, `mainAgent: false`, `commandExecutionPolicy: sandbox`, read-only or workspace-write `tools`, and `model` mapped to Antigravity's native subagent tier (`flash_lite`, `flash`, `pro`, or `inherit`). An agent's `instructions` text is appended to its role prompt in all three. Codex and Antigravity have no turn limit in their agent files; use the `dispatch` deadline there. It also removes stale generated files. Files it did not generate are never overwritten. The installer runs `agents sync` automatically; run it again after editing `.agents/lemmings.json`.
 
 ## workspace
 
@@ -42,10 +42,10 @@ Lists every path touched between base and head (renames count on both sides; `--
 ## dispatch
 
 ```text
-dispatch (<worker|reviewer|explorer> | --agent <name>) --brief brief.md [--cwd <worktree>] [--host codex|claude|opencode] [--model M] [--effort E] [--timeout 1800] [--dry-run]
+dispatch (<worker|reviewer|explorer> | --agent <name>) --brief brief.md [--cwd <worktree>] [--host codex|claude|antigravity|opencode] [--model M] [--effort E] [--timeout 1800] [--dry-run]
 ```
 
-Runs one agent (by name, or the role's default) in a fresh session of another host CLI, using that CLI's own login and configuration (no secrets are read or copied). The brief goes in on stdin after a short role preamble. Reviewers and explorers are read-only: Codex `--sandbox read-only`, Claude without Edit/Write, OpenCode without edit/bash. Workers get workspace-write in `--cwd`.
+Runs one agent (by name, or the role's default) in a fresh session of another host CLI, using that CLI's own login and configuration (no secrets are read or copied). The brief goes in on stdin after a short role preamble. Reviewers and explorers are read-only: Codex `--sandbox read-only`, Claude without Edit/Write, Antigravity `--mode plan --sandbox`, OpenCode without edit/bash. Workers get workspace-write in `--cwd` (Antigravity `--mode auto --sandbox`).
 
 The result contains `status` (`completed`, `failed`, `model-mismatch`, `empty-report`, or `native` when the agent should run as a native subagent instead), `agent`, `report` (the agent's final answer), `verdict` (parsed from the reviewer's `VERDICT:` line), `observedModels`, `modelConfirmed`, `usage`, `elapsedSeconds`, `fallbackUsed`, and `runDir`. Treat `model-mismatch` as a routing error to report, not something to work around.
 
@@ -57,8 +57,9 @@ Lemmings ships default agents in `skills/lemmings/defaults.json`, which works wi
 
 - **Codex:** `codex-worker` (gpt-6.2-sol, medium) escalates to `codex-worker-strong` (gpt-6.2-sol, high). `codex-reviewer` uses gpt-6.2-sol, high. `codex-explorer` uses gpt-6-luna, medium.
 - **Claude Code:** `claude-worker` (sonnet, medium) escalates to `claude-worker-strong` (opus, high). `claude-reviewer` uses opus, medium. `claude-explorer` uses haiku, medium.
+- **Antigravity:** `antigravity-worker` (gemini-4-neon, medium) escalates to `antigravity-worker-strong` (gemini-4-neon, high). `antigravity-reviewer` uses gemini-4-neon, high. `antigravity-explorer` uses gemini-4-hydrogen, medium. Use Carbon only when the user explicitly requests it.
 
-Each shipped agent serves only its own host (`for`). A Codex manager never depends on the Claude CLI, and a Claude manager never depends on Codex.
+Each shipped agent serves only its own host (`for`). A manager on one host never depends on another host's CLI.
 
 `.agents/lemmings.json` → `agents` adds agents or overrides shipped ones by name. A project agent with `default: true` replaces the shipped default of its role for the hosts in its `for`. `"defaults": false` drops the shipped agents entirely. Example that adds cheaper and specialized agents:
 
@@ -82,11 +83,11 @@ Each shipped agent serves only its own host (`for`). A Codex manager never depen
 
 - **name**: lowercase words joined by hyphens, and not `worker`, `reviewer`, or `explorer`. The native subagent is called `lemmings-<name>`.
 - **role**: `worker`, `reviewer`, or `explorer`.
-- **for**: the manager hosts that may use this agent, `codex` and/or `claude` (default: both).
-- **host**: `native`, `codex`, `claude`, or `opencode`. `native` means the manager's own host on its default model, so it cannot pin a model. When the host equals the manager's host, the agent runs as a native subagent. Any other host, or a Codex agent with a `profile`, runs through `dispatch`. OpenCode models use `provider/model`.
-- **model**, **effort**: passed to the host (`--model`; Codex `model_reasoning_effort`, Claude `--effort`, OpenCode `--variant`). If omitted, the host's default is used.
+- **for**: the manager hosts that may use this agent, `codex`, `claude`, and/or `antigravity` (default: all).
+- **host**: `native`, `codex`, `claude`, `antigravity`, or `opencode`. `native` means the manager's own host on its default model, so it cannot pin a model. When the host equals the manager's host, the agent runs as a native subagent (for Antigravity, exact model slugs map to native subagent tiers `flash_lite`/`flash`/`pro`/`inherit`, while `dispatch` passes exact `--model`/`--effort` to `agy`). Any other host, or a Codex agent with a `profile`, runs through `dispatch`. OpenCode models use `provider/model`.
+- **model**, **effort**: passed to the host (`--model`; Codex `model_reasoning_effort`, Claude and Antigravity `--effort`, OpenCode `--variant`). If omitted, the host's default is used.
 - **profile**: optional Codex profile, for example another provider. Only `codex exec --profile` can apply it, so such an agent always runs through `dispatch`.
 - **use**: what this agent is good at. The manager reads it to choose an agent for each brief.
-- **default**: the role's first choice for the hosts in `for`. If a host has only one agent for a role, that agent becomes its default automatically. `dispatch <role>` needs `--manager codex|claude` when both hosts have defaults.
+- **default**: the role's first choice for the hosts in `for`. If a host has only one agent for a role, that agent becomes its default automatically. `dispatch <role>` needs `--manager codex|claude|antigravity` when several hosts have defaults.
 - **escalateTo**: another agent of the same role. It takes over when the manager decides the current agent cannot finish the task. Chains are followed in order; cycles are rejected.
 - **fallback**: routes tried automatically by `dispatch` only when a CLI is missing, fails, or times out. A fallback is never used after a model mismatch, and the result reports `fallbackUsed`. Passing `--host` or `--model` disables fallback. Escalation is the manager's quality decision; fallback is a transport retry.
