@@ -8,6 +8,7 @@ from lemmings.gitutil import HelperError
 GOOD = """Task: FK-1
 Agent: claude-worker
 Goal: add the zoom table
+Why: the camera must stop at the farthest level
 Acceptance:
 - farthest level is 1
 Owned paths: GameClient/Assets/Game.Runtime/FrontierKeep/**
@@ -27,6 +28,10 @@ class BriefTests(HermeticTest):
         outcome = brief.check(GOOD)
         self.assertEqual([], outcome["warnings"])
         self.assertEqual(4096, outcome["targetBytes"])
+        self.assertIn("Why", outcome["sections"])
+
+    def test_template_asks_for_the_reason(self):
+        self.assertIn("\nWhy: ", brief.template())
 
     def test_missing_sections_size_and_polling_are_reported(self):
         outcome = brief.check("Goal: x\nChecks: poll in the foreground until it is green\n" + "filler " * 800)
@@ -60,15 +65,21 @@ class AgentBudgetTests(HermeticTest):
 
     def test_native_claude_agents_get_role_default_turns(self):
         files = {path.name: text for path, text in agents.planned_files(self.tmp, self.configured()).items()}
-        self.assertIn("maxTurns: 80", files["lemmings-w.md"])
-        self.assertIn("maxTurns: 25", files["lemmings-e.md"])
-        self.assertIn("maxTurns: 40", files["lemmings-r.md"])
+        self.assertIn("maxTurns: 150", files["lemmings-w.md"])
+        self.assertIn("maxTurns: 40", files["lemmings-e.md"])
+        self.assertIn("maxTurns: 60", files["lemmings-r.md"])
+
+    def test_native_claude_agents_see_their_turn_budget(self):
+        files = {path.name: text for path, text in agents.planned_files(self.tmp, self.configured()).items()}
+        for name, turns in (("lemmings-w.md", 150), ("lemmings-e.md", 40), ("lemmings-r.md", 60)):
+            self.assertTrue(files[name].rstrip().endswith(agents.budget_line(turns)), name)
+        self.assertIn("backstop, not a target", agents.budget_line(1))
 
     def test_agent_override_and_instructions_are_written(self):
         files = {path.name: text for path, text in agents.planned_files(
             self.tmp, self.configured({"maxTurns": 120, "instructions": "Return a digest, never raw output."})).items()}
         self.assertIn("maxTurns: 120", files["lemmings-w.md"])
-        self.assertTrue(files["lemmings-w.md"].rstrip().endswith("Return a digest, never raw output."))
+        self.assertIn("Return a digest, never raw output.\n\n" + agents.budget_line(120), files["lemmings-w.md"])
 
     def test_invalid_budget_fields_are_rejected(self):
         for extra in ({"maxTurns": 0}, {"maxTurns": "many"}, {"maxTurns": True}, {"instructions": ""},

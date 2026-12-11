@@ -21,6 +21,7 @@ Write a brief. It is the only task contract. Keep it short, structured, and made
 Task: <journal id>
 Agent: <agent name>
 Goal: <one sentence>
+Why: <one sentence: the reason behind the goal, so the writer can settle choices the brief leaves open>
 Acceptance:
 - <observable criterion, at most 5>
 Owned paths: <paths/globs the writer may change>
@@ -63,9 +64,9 @@ Before anyone writes code, remove only the ambiguity that could change correctne
 
 Workers get the brief (the task file), not the conversation. A worker may ask one focused question when the brief is missing something; answer it and continue. A worker commits on its branch and reports: status, commit, changed paths, check results, and remaining risks. If the report is missing a piece, ask for that piece; never redo finished work just to fix a report.
 
-Delegate only to `lemmings-*` agents, so the pinned model, tools, and turn budget apply. Never use `general-purpose`, `Explore`, or `Plan` for repository work unless the user asks, and never override the model per call. Routine work (running a script or test, digesting a log or diff, checking screenshots, a search) goes to the cheapest agent that can do it, and large structured data is read by a script or such an agent, never pasted into your own context.
+Delegate only to `lemmings-*` agents, so the pinned model, tools, and turn budget apply. Never use `general-purpose`, `Explore`, or `Plan` for repository work unless the user asks, and never override the model per call. Hand routine work (a long test run, a big log or diff, screenshots, a wide search) to the cheapest agent that can do it when its raw output would flood your context and you need only the conclusion. A lookup of a few tool calls you do yourself: a delegated lookup that you then repeat is paid twice. Trust what an agent returned instead of redoing it. Large structured data is read by a script or such an agent, never pasted into your own context.
 
-Each native agent has a turn budget (`maxTurns`, by role unless the agent sets it). An agent that stops at its budget, or whose context has grown past about 300k tokens, is treated as blocked: take what it committed, and give a fresh agent the brief plus a short handoff (HEAD, done, open items). Do not resume the old session; every step of a long context costs many times a fresh one.
+Each native agent has a turn budget (`maxTurns`, by role unless the agent sets it); its prompt states the number as a backstop, not a target, so it plans around the real limit instead of stopping early. An agent that stops at its budget, or whose context has grown past about 300k tokens, is treated as blocked: take what it committed, and give a fresh agent the brief plus a short handoff (HEAD, done, open items). Do not resume the old session; every step of a long context costs many times a fresh one.
 
 New branches are named `task/<short-lowercase-slug>`. Reuse a branch the user explicitly targets.
 
@@ -106,7 +107,7 @@ Roles are worker (writes within owned paths), reviewer (read-only), and explorer
 | Claude Code | `lemmings-claude-worker` (sonnet, medium) | `lemmings-claude-worker-strong` (opus, high) | `lemmings-claude-reviewer` (opus, medium) | `lemmings-claude-explorer` (haiku, medium) |
 | Antigravity | `lemmings-antigravity-worker` (gemini-4-neon, medium) | `lemmings-antigravity-worker-strong` (gemini-4-neon, high) | `lemmings-antigravity-reviewer` (gemini-4-neon, high) | `lemmings-antigravity-explorer` (gemini-4-hydrogen, medium) |
 
-A project may add or override agents in `.agents/lemmings.json` → `agents`. Each agent has a `role`, a `host` and `model`, a `use` text that says what it is good at, and `for`, the manager hosts that may use it. It may also have `default: true`, `escalateTo` (a stronger agent of the same role), `maxTurns` (turn budget of its native subagent, default 25 explorer, 40 reviewer, 80 worker), and `instructions` (up to 600 characters appended to the role prompt, for a narrow specialty). Use only agents whose `for` includes your host. `lemmings agents list` prints the effective set. Without the helper, read `defaults.json` in this skill and `.agents/lemmings.json` yourself: project agents override shipped ones by name, and `"defaults": false` drops the shipped ones.
+A project may add or override agents in `.agents/lemmings.json` → `agents`. Each agent has a `role`, a `host` and `model`, a `use` text that says what it is good at, and `for`, the manager hosts that may use it. It may also have `default: true`, `escalateTo` (a stronger agent of the same role), `maxTurns` (turn budget of its native subagent, default 40 explorer, 60 reviewer, 150 worker), and `instructions` (up to 600 characters appended to the role prompt, for a narrow specialty). Use only agents whose `for` includes your host. `lemmings agents list` prints the effective set. Without the helper, read `defaults.json` in this skill and `.agents/lemmings.json` yourself: project agents override shipped ones by name, and `"defaults": false` drops the shipped ones.
 
 Use an Astra or Carbon model only when the user explicitly requests it, including during escalation.
 

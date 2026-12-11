@@ -5,6 +5,7 @@
 Task: PROJ-01
 Agent: <agent name>
 Goal: <one sentence>
+Why: <one sentence: the reason behind the goal, so the writer can settle choices the brief leaves open>
 Acceptance:
 - <observable criterion, at most 5>
 Owned paths: <paths/globs the writer may change>

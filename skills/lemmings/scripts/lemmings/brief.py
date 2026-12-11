@@ -15,13 +15,14 @@ MAX_ACCEPTANCE = 5
 MAX_CONTEXT = 10
 MAX_CODE_LINES = 20
 REQUIRED = ("Task", "Goal", "Acceptance", "Owned paths", "Checks", "Context")
-RECOMMENDED = ("Agent", "Stop")
-HEADER = re.compile(r"^(Task|Agent|Goal|Acceptance|Owned paths|Checks|Risks|Context|Stop):(.*)$")
+RECOMMENDED = ("Agent", "Why", "Stop")
+HEADER = re.compile(r"^(Task|Agent|Goal|Why|Acceptance|Owned paths|Checks|Risks|Context|Stop):(.*)$")
 POLLING = re.compile(r"\b(poll|echo waiting|sleep \d+|until grep|busy[- ]wait)\b", re.IGNORECASE)
 
 TEMPLATE = """Task: {task_id}
 Agent: <agent name>
 Goal: <one sentence>
+Why: <one sentence: the reason behind the goal, so the writer can settle choices the brief leaves open>
 Acceptance:
 - <observable criterion, at most 5>
 Owned paths: <paths or globs the writer may change>

@@ -67,6 +67,7 @@ Every task is a short Markdown **brief** that the manager writes and keeps in th
 Task: <journal id>
 Agent: <agent name>
 Goal: <one sentence>
+Why: <one sentence: the reason behind the goal, so the writer can settle choices the brief leaves open>
 Acceptance:
 - <observable criterion, at most 5>
 Owned paths: <paths/globs the writer may change>

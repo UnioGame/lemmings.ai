@@ -1,6 +1,6 @@
 {
   "name": "lemmings",
-  "version": "6.9.0",
+  "version": "6.10.0",
   "description": "Lightweight repository delivery: plan, implement, independent review, and parallel workers in isolated worktrees",
   "author": {
     "name": "Lemmings Maintainers"
