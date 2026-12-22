@@ -20,7 +20,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
-from .agents import ROLES, default_agent, load_agents, native_name
+from . import brief as briefs
+from .agents import ROLES, default_agent, load_agents, native_name, runs_natively_on
 from .gitutil import HelperError, load_config, state_dir, toplevel
 
 HOSTS = ("native", "codex", "claude", "antigravity", "opencode")
@@ -59,6 +60,43 @@ def resolve_agent(config: Mapping[str, Any], role: str | None, name: str | None,
     if role not in ROLES:
         raise HelperError(f"role must be one of {', '.join(ROLES)}")
     return default_agent(agents, role, manager)
+
+
+def prepare_native(config: Mapping[str, Any], agent: str, manager: str, text: str) -> dict[str, Any]:
+    """Only the spawn arguments go to the host. A preparation is not a recorded launch."""
+    selected = resolve_agent(config, None, agent, manager)
+    if not runs_natively_on(selected, manager):
+        raise HelperError(f"{agent} requires dispatch or a different manager")
+    return _spawn(selected, manager, text)
+
+
+def _spawn(selected: Mapping[str, Any], manager: str, text: str) -> dict[str, Any]:
+    message = briefs.extract(text.splitlines())
+    spawn = {"agent_type": native_name(selected), "message": message}
+    if manager == "codex":
+        spawn["fork_turns"] = "none"
+    return {"ok": True, "spawn": spawn, "promptBytes": len(message.encode("utf-8"))}
+
+
+def record_native(repo: Path, agent: str, manager: str, text: str) -> dict[str, Any]:
+    """Record a manager-confirmed send, without retaining the message or claiming completion."""
+    selected = resolve_agent(load_config(repo), None, agent, manager)
+    if not runs_natively_on(selected, manager):
+        raise HelperError(f"{agent} is not native on {manager}")
+    size = len(briefs.extract(text.splitlines()).encode("utf-8"))
+    result = {"ok": True, "status": "native-sent", "agent": agent, "role": selected["role"],
+              "host": manager, "requestedModel": selected.get("model"), "promptBytes": size, "sentPromptBytes": size}
+    folder = _run_dir(repo, selected)
+    (folder / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    return result
+
+
+def _run_dir(repo: Path, selected: Mapping[str, Any]) -> Path:
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    name = f"{stamp}-{selected['role']}-{selected['name']}-{uuid.uuid4().hex[:6]}"
+    folder = state_dir(repo) / "runs" / name
+    folder.mkdir(parents=True)
+    return folder
 
 
 def route_chain(agent: Mapping[str, Any], override: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -326,17 +364,14 @@ def dispatch(repo: Path, role: str | None, brief: str, *, agent: str | None = No
     role = selected["role"]
     chain = route_chain(selected, {"host": host, "model": model, "effort": effort})
     if chain[0]["host"] == "native":
-        subagent = f"lemmings-{role}" if selected["name"] in ROLES else native_name(selected)
-        return {"ok": False, "status": "native", "role": role, "agent": selected["name"], "nativeSubagent": subagent,
-                "message": f"agent runs natively; start this host's {subagent} subagent"}
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    if dry_run:
-        run_dir = Path(tempfile.mkdtemp(prefix="lemmings-dry-run-"))
-    else:
-        run_dir = state_dir(repo) / "runs" / f"{stamp}-{role}-{selected['name']}-{uuid.uuid4().hex[:6]}"
-        run_dir.mkdir(parents=True)
-    prompt = PREAMBLE[role] + "\n\n" + brief.strip() + "\n"
-    (run_dir / "brief.md").write_text(prompt, encoding="utf-8")
+        native = _spawn(selected, manager or "codex", brief)
+        subagent = native["spawn"]["agent_type"]
+        return {**native, "ok": False, "status": "native", "role": role, "agent": selected["name"],
+                "nativeSubagent": subagent, "message": f"agent runs natively; start this host's {subagent} subagent"}
+    brief = briefs.extract(brief.splitlines())
+    run_dir = Path(tempfile.mkdtemp(prefix="lemmings-dry-run-")) if dry_run else _run_dir(repo, selected)
+    prompt = PREAMBLE[role] + "\n\n" + brief + "\n"
+    (run_dir / "brief.md").write_text(prompt, encoding="utf-8", newline="\n")
     attempts: list[dict[str, Any]] = []
     result: dict[str, Any] = {}
     for index, route in enumerate(chain):
@@ -355,6 +390,8 @@ def dispatch(repo: Path, role: str | None, brief: str, *, agent: str | None = No
         started = time.monotonic()
         stdin_payload = (json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
                          if route["host"] == "antigravity" else prompt)
+        attempt["promptBytes"] = len(prompt.encode("utf-8"))
+        attempt["stdinBytes"] = len(stdin_payload.encode("utf-8"))
         exit_code, timed_out = _run_process([executable, *command["argv"][1:]], command["env"], cwd, stdin_payload, log, timeout)
         attempt.update(exitCode=exit_code, timedOut=timed_out, elapsedSeconds=round(time.monotonic() - started, 1))
         if timed_out or exit_code:
@@ -381,6 +418,9 @@ def dispatch(repo: Path, role: str | None, brief: str, *, agent: str | None = No
         result = {"ok": False, "status": "failed", "role": role, "agent": selected["name"],
                   "message": "; ".join(item.get("error", "") for item in attempts) or "no runnable route"}
     result["runDir"] = str(run_dir)
+    result["briefBytes"] = len(brief.encode("utf-8"))
+    result["promptBytes"] = len(prompt.encode("utf-8"))
+    result["sentPromptBytes"] = sum(item.get("promptBytes", 0) for item in attempts)
     result["attempts"] = attempts
     (run_dir / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     if result.get("report"):

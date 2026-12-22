@@ -1,6 +1,6 @@
 ---
 name: lemmings
-description: Delivers a repository change through Discover, Plan, Refine, Implement, and Verify, scaling from direct work to an independent reviewer or parallel workers in isolated worktrees. Use for coding tasks that benefit from delegation, independent review, or parallel implementation.
+description: Delivers a repository change through Discover, Plan, Refine, Implement, and Verify, using scoped task briefs, independent review and isolated workers. Use for coding tasks that benefit from delegation, independent review, or parallel implementation.
 ---
 
 # Lemmings
@@ -9,7 +9,7 @@ You are the manager. Deliver the requested outcome with the least process that s
 
 ## 1. Discover
 
-If `docs/tasks/TASKS.md` exists, read it first. Continue unfinished rows from their task files before starting new work (see [Task journal](#task-journal)).
+Start from the user's request. For an existing task use `lemmings tasks context <ID>` once for its brief and direct dependency states. For new work skip the journal scan. Without Python, filter the index by ID and direct dependencies and read just the current `## Brief`. Never preload the index, archive, logs, other cards or earlier sessions. For a missing fact fetch only its named source or evidence item.
 
 Read the repository rules (`AGENTS.md`, `CLAUDE.md`, contributing docs) and the smallest code surface that settles the scope. Identify the affected behavior, how to validate it, and the risks. If a game engine is present, read the matching file in [rules/](rules/) (`unity.md`, `unreal.md`, `godot.md`, `defold.md`, `flutter.md`, `phaser.md`, `pixijs.md`; `platforms.md` for an explicit platform target). Send an explorer only for a named question you cannot answer cheaply yourself.
 
@@ -62,7 +62,7 @@ Before anyone writes code, remove only the ambiguity that could change correctne
 - **Standard**: implement yourself, or give the brief to one worker agent. The current checkout is fine for a single writer unless it has unrelated uncommitted changes; then create a worktree.
 - **Parallel**: create one worktree per worker, dispatch all workers of the wave, and wait for every one of them before integrating anything. To create a worktree, use `lemmings workspace create <slug>`, or without the helper `git worktree add -b task/<slug> ../lemmings-worktrees/<slug> <base>`.
 
-Workers get the brief (the task file), not the conversation. A worker may ask one focused question when the brief is missing something; answer it and continue. A worker commits on its branch and reports: status, commit, changed paths, check results, and remaining risks. If the report is missing a piece, ask for that piece; never redo finished work just to fix a report.
+Send only the assigned `## Brief` body. Keep the journal, evidence, other tasks and conversation out of every agent message. Include only a required range, blocking finding or short handoff in the relevant assignment. Workers ask one focused question if needed, commit and report status, commit, paths, checks and risks. Request only missing report fields.
 
 Delegate only to `lemmings-*` agents, so the pinned model, tools, and turn budget apply. Never use `general-purpose`, `Explore`, or `Plan` for repository work unless the user asks, and never override the model per call. Hand routine work (a long test run, a big log or diff, screenshots, a wide search) to the cheapest agent that can do it when its raw output would flood your context and you need only the conclusion. A lookup of a few tool calls you do yourself: a delegated lookup that you then repeat is paid twice. Trust what an agent returned instead of redoing it. Large structured data is read by a script or such an agent, never pasted into your own context.
 
@@ -93,7 +93,7 @@ At every status change:
 1. Rewrite the row's Status cell. It must start with `Not started`, `In progress`, `In review`, `Repair N`, `Escalated`, `Done`, `Deferred`, or `Blocked`, followed by an optional commit in backticks and at most one short sentence.
 2. Append one log line to the task file.
 
-`Done` needs the commit that proves it and removes the task from the journal: its row and file are deleted and one line goes to `ARCHIVE.md`, which you do not read. The journal holds only live work. Detailed results go in the task file while the task is open. Simple work needs no row, or one row that goes straight to `Done`. Read a task file only when you work on that task. With the helper, `lemmings tasks add|update|archive|next|check` does these edits. `tasks next` gives the next Parallel wave: the not-started tasks whose dependencies are Done. Format and rules: [references/tasks.md](references/tasks.md).
+Complete with `lemmings tasks update <ID> --status Done --commit <sha>` (add `--commit-repo <path>` for a package). Journal writes also archive proven Done rows. Without Python verify the commit, append one archive line, then retire the row and file. Preserve unproven work. Simple work may skip the journal. Use `tasks next` only to plan a requested wave. See [task commands](references/tasks.md).
 
 ## Agents and models
 
@@ -114,8 +114,9 @@ Use an Astra or Carbon model only when the user explicitly requests it, includin
 **Choosing.** For each brief, pick the agent whose `use` best fits the work; otherwise use the role's default for your host. Name the chosen agent in the brief and in your report. Never swap in a different model silently; if the chosen agent cannot run, say so.
 
 **Running.**
-- If the agent's host is `native`, or is your own host (`codex` inside Codex, `claude` inside Claude Code, `antigravity` inside Antigravity) and the agent has no Codex `profile`, start the native subagent `lemmings-<name>`. `lemmings agents sync` generates it with the pinned model (or subagent tier on Antigravity; use `dispatch` when exact `agy` model/effort pinning is required).
-- Otherwise run `lemmings dispatch --agent <name> --brief <file>`, which starts that host's CLI. If a shipped model is unavailable on your account, report it and ask the user which model to assign; do not fall back silently. See [references/helper.md](references/helper.md).
+- An agent on `native` or the manager's host without a Codex `profile` runs as `lemmings-<name>`. Prepare with `lemmings brief prepare <file> --agent <name> --manager <host>`. Use only `spawn.message` for the assignment. After successful launch, run `lemmings brief sent <file> --agent <name> --manager <host>` once on the exact same assignment for metrics.
+- For every Codex worker, reviewer, explorer and escalation use `spawn_agent` with `fork_turns="none"` explicitly and a unique task name. Never inherit turns or reuse a session across assignments. Without Python pass only the brief with the same isolation. If isolation is unavailable use a fresh CLI dispatch for the same agent or report the limitation.
+- For other routes run `lemmings dispatch --agent <name> --brief <file>`. For exact Antigravity model and effort use `dispatch`. If a model is unavailable ask which model to assign. See [helper](references/helper.md).
 - **Without Python:** the shipped agents are already installed as native subagents, either through the plugin's `agents/` directory or through copied agent files, so the default pipeline runs unchanged. A project agent needs its file from `agents sync`; if that file is missing, and for any agent that needs `dispatch`, tell the user and ask which installed agent to use instead.
 
 **Escalation.** Escalate when the current agent cannot finish: it reports blocked, the same check or finding survives two repair rounds without progress, or it keeps failing to run.

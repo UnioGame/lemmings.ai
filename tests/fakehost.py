@@ -5,7 +5,7 @@ import sys
 import time
 
 host, args = sys.argv[1], sys.argv[2:]
-prompt = sys.stdin.read()
+prompt = sys.stdin.buffer.read().decode("utf-8")
 mode = os.environ.get(f"FAKE_{host.upper()}", "ok")
 with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as log:
     log.write(json.dumps({"host": host, "args": args, "prompt": prompt}) + "\n")

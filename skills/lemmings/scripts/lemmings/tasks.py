@@ -7,9 +7,10 @@ make the edits deterministic; the same files can be maintained by hand without P
 from __future__ import annotations
 
 import re
+import tempfile
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable, Iterator
 
 from . import brief as briefs
 from .gitutil import HelperError, git
@@ -54,29 +55,86 @@ def status_word(cell: str) -> str | None:
     return "Repair" if match.group(1).startswith("Repair") else match.group(1)
 
 
+def _valid_id(task_id: str) -> bool:
+    return bool(TASK_ID.fullmatch(task_id)) and task_id.upper() not in {"TASKS", "ARCHIVE", "STALE"}
+
+
+def _rows(lines: Iterable[str], index: Path) -> Iterator[dict[str, Any]]:
+    table = False
+    for number, line in enumerate(lines):
+        cells = _cells(line)
+        if not table:
+            if tuple(cells) == COLUMNS:
+                table = True
+                separator = number + 1
+            continue
+        if number == separator:
+            continue
+        if not cells:
+            break
+        if len(cells) != len(COLUMNS):
+            raise HelperError(f"{index}:{number + 1}: expected {len(COLUMNS)} columns")
+        yield {"line": number, **dict(zip(("id", "task", "where", "who", "depends", "status"), cells))}
+
+
+def _tokens(depends: str) -> list[str]:
+    return [token for token in re.split(r"[,\s]+", depends) if token.lower() not in NONE_MARKS]
+
+
+def _prefix(task_id: str) -> str:
+    return task_id.rpartition("-")[0] + "-" if "-" in task_id else ""
+
+
+def context(directory: Path, task_id: str) -> dict[str, Any]:
+    """Read one brief and resolve only direct status links. Never load dependency files."""
+    if not _valid_id(task_id):
+        raise HelperError("invalid task id")
+    index = directory / INDEX
+    states = {}
+    depends = None
+    with index.open(encoding="utf-8-sig") as stream:
+        for row in _rows(stream, index):
+            if row["id"] == task_id:
+                if depends is not None:
+                    raise HelperError(f"duplicate task {task_id}")
+                depends = _tokens(row["depends"])
+            states[row["id"]] = status_word(row["status"]) or "Unknown"
+    if depends is None:
+        raise HelperError(f"no task {task_id} in {index}")
+    prefix = _prefix(task_id)
+    missing = {key for token in depends if token not in states and prefix + token not in states
+               for key in (token, prefix + token)}
+    archive = directory / ARCHIVE
+    if missing and archive.is_file():
+        with archive.open(encoding="utf-8-sig") as stream:
+            for line in stream:
+                match = ARCHIVE_LINE.match(line)
+                if match and match[1] in missing:
+                    states[match[1]] = "Done"
+    deps = [prefix + token if token not in states and prefix + token in states else token for token in depends]
+    with (directory / f"{task_id}.md").open(encoding="utf-8-sig") as stream:
+        body = briefs.extract(stream, journal=True)
+    match = re.match(r"Task:\s*(\S+)", body)
+    if match and match[1] != task_id:
+        raise HelperError(f"brief does not match task {task_id}")
+    return {"id": task_id, "status": states[task_id], "brief": body, "briefBytes": len(body.encode("utf-8")),
+            "dependencies": {key: states.get(key, "Unknown") for key in deps}}
+
+
+def _verified(repo: Path, commit: str) -> bool:
+    return git(repo, "cat-file", "-e", commit + "^{commit}", check=False).returncode == 0
+
+
 class Journal:
     def __init__(self, directory: Path):
         self.dir = directory
         self.index = directory / INDEX
-        self.lines: list[str] = self.index.read_text(encoding="utf-8").splitlines() if self.index.is_file() else []
-        self.header_at: int | None = None
-        self.rows: list[dict[str, Any]] = []
+        self.lines: list[str] = self.index.read_text(encoding="utf-8-sig").splitlines() if self.index.is_file() else []
         archive = directory / ARCHIVE
         self.archived: list[str] = [m.group(1) for line in (archive.read_text(encoding="utf-8").splitlines()
                                                            if archive.is_file() else []) if (m := ARCHIVE_LINE.match(line))]
-        for number, line in enumerate(self.lines):
-            cells = _cells(line)
-            if self.header_at is None:
-                if tuple(cells) == COLUMNS:
-                    self.header_at = number
-                continue
-            if number == self.header_at + 1:
-                continue  # separator row
-            if not cells:
-                break
-            if len(cells) != len(COLUMNS):
-                raise HelperError(f"{self.index}:{number + 1}: expected {len(COLUMNS)} columns")
-            self.rows.append({"line": number, **dict(zip(("id", "task", "where", "who", "depends", "status"), cells))})
+        self.rows = list(_rows(self.lines, self.index))
+        self.header_at = next((n for n, line in enumerate(self.lines) if tuple(_cells(line)) == COLUMNS), None)
 
     # -- reading ---------------------------------------------------------------------------------
     def find(self, task_id: str) -> dict[str, Any]:
@@ -88,15 +146,9 @@ class Journal:
     def dependencies(self, row: dict[str, Any]) -> list[str]:
         """Dependency ids; a short form like `05` means the same prefix as the row (NCORE-05)."""
         ids = {item["id"] for item in self.rows} | set(self.archived)
-        prefix = row["id"].rsplit("-", 1)[0] + "-" if "-" in row["id"] else ""
-        result = []
-        for token in re.split(r"[,\s]+", row["depends"]):
-            if token.lower() in NONE_MARKS:
-                continue
-            if token not in ids and prefix and prefix + token in ids:
-                token = prefix + token
-            result.append(token)
-        return result
+        prefix = _prefix(row["id"])
+        return [prefix + token if token not in ids and prefix + token in ids else token
+                for token in _tokens(row["depends"])]
 
     def task_file(self, task_id: str) -> Path:
         return self.dir / f"{task_id}.md"
@@ -115,7 +167,12 @@ class Journal:
     # -- writing ---------------------------------------------------------------------------------
     def _write(self) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
-        self.index.write_text("\n".join(self.lines) + "\n", encoding="utf-8", newline="\n")
+        with tempfile.NamedTemporaryFile(dir=self.dir, delete=False, mode="w", encoding="utf-8", newline="\n") as temp:
+            temp.write("\n".join(self.lines) + "\n")
+        try:
+            Path(temp.name).replace(self.index)
+        finally:
+            Path(temp.name).unlink(missing_ok=True)
 
     def _ensure_table(self) -> None:
         if self.header_at is not None:
@@ -129,37 +186,48 @@ class Journal:
         self.lines += ["| " + " | ".join(COLUMNS) + " |", "| " + " | ".join("---" for _ in COLUMNS) + " |"]
 
     def add(self, task_id: str, title: str, where: str, who: str, depends: str, brief: str) -> dict[str, Any]:
-        if not TASK_ID.fullmatch(task_id):
+        if not _valid_id(task_id):
             raise HelperError("task id must look like PROJ-12 or PROJ-12a")
-        if any(row["id"] == task_id for row in self.rows):
+        if task_id in self.archived or any(row["id"] == task_id for row in self.rows):
             raise HelperError(f"task {task_id} already exists")
         path = self.task_file(task_id)
         if path.exists():
             raise HelperError(f"{path} already exists")
+        body = briefs.extract(brief.splitlines()) if brief else briefs.template(task_id)
         self._ensure_table()
         status = f"Not started — [details]({task_id}.md)"
         row = "| " + " | ".join(_escape(value) for value in (task_id, title, where, who, depends or "—", status)) + " |"
         insert_at = (self.rows[-1]["line"] + 1) if self.rows else self.header_at + 2
         self.lines.insert(insert_at, row)
         self._write()
-        body = brief.strip() or briefs.template(task_id)
         path.write_text(f"# {task_id} · {title}\n\n## Brief\n\n{body}\n\n## Log\n\n- {_now()} Not started — planned\n\n"
                         "## Evidence\n", encoding="utf-8", newline="\n")
-        return {"id": task_id, "index": str(self.index), "file": str(path)}
+        self.__init__(self.dir)
+        return {"id": task_id, "index": str(self.index), "file": str(path), "autoArchived": self.archive_done()}
 
     def update(self, task_id: str, status: str, note: str = "", commit: str | None = None,
-               who: str | None = None) -> dict[str, Any]:
+               who: str | None = None, commit_repo: Path | None = None) -> dict[str, Any]:
+        if not _valid_id(task_id):
+            raise HelperError("invalid task id")
         match = STATUS.fullmatch(status.strip())
         if not match:
             raise HelperError(f"status must be one of: {', '.join(STATUSES)} (Repair may carry a round number)")
         if commit and not re.fullmatch(r"[0-9a-f]{7,40}", commit):
             raise HelperError("commit must be a hex SHA")
-        row = self.find(task_id)
         if match.group(1) == "Done":
-            commit = commit or next(iter(COMMIT.findall(row["status"])), None)
-            if not commit:
-                raise HelperError("Done needs --commit: the commit that proves the task is its only record once archived")
-            return self._archive(row, commit, note)
+            if task_id not in self.archived:
+                self.find(task_id)
+            if not commit or not _verified(commit_repo or self.dir, commit):
+                raise HelperError("Done needs --commit resolving to a commit; use --commit-repo for a package")
+            if not any(row["id"] == task_id for row in self.rows) and self._recorded(task_id, commit):
+                self.task_file(task_id).unlink(missing_ok=True)
+                return {"id": task_id, "status": "Done", "archived": True, "commit": commit}
+            row = self.find(task_id)
+            if sum(item["id"] == task_id for item in self.rows) != 1:
+                raise HelperError(f"duplicate task {task_id}")
+            outcome = self._archive(row, commit, note)
+            return {**outcome, "autoArchived": self.archive_done()}
+        row = self.find(task_id)
         cell = status + (f" (`{commit}`)" if commit else "") + (f": {note}" if note else "") + f" — [details]({task_id}.md)"
         cells = [row["id"], row["task"], row["where"], who or row["who"], row["depends"], cell]
         self.lines[row["line"]] = "| " + " | ".join(_escape(value) for value in cells) + " |"
@@ -171,31 +239,50 @@ class Journal:
             entry += (" " if note else "") + f"`{commit}`"
         text = _append_to_log(text, entry)
         path.write_text(text, encoding="utf-8", newline="\n")
-        return {"id": task_id, "status": status, "log": entry}
+        self.__init__(self.dir)
+        return {"id": task_id, "status": status, "log": entry, "autoArchived": self.archive_done()}
+
+    def _recorded(self, task_id: str, commit: str) -> bool:
+        if task_id not in self.archived:
+            return False
+        with (self.dir / ARCHIVE).open(encoding="utf-8") as stream:
+            return any(line.startswith(f"- {task_id} — ") and f"(`{commit}`, " in line for line in stream)
 
     def _archive(self, row: dict[str, Any], commit: str, note: str = "") -> dict[str, Any]:
-        """Finished work leaves the journal: drop the row and the task file, keep one line in ARCHIVE.md."""
+        """Persist proof before retiring the row. A repeat can finish an interrupted cleanup."""
         task_id = row["id"]
-        del self.lines[row["line"]]
-        self._write()
-        path = self.task_file(task_id)
-        if path.is_file():
-            path.unlink()
         archive = self.dir / ARCHIVE
-        head = "" if archive.is_file() else ARCHIVE_HEAD
-        line = f"- {task_id} — {row['task']} (`{commit}`, {_now()[:10]})" + (f": {note}" if note else "")
-        with archive.open("a", encoding="utf-8", newline="\n") as handle:
-            handle.write(head + line + "\n")
-        self.__init__(self.dir)
+        line = f"- {task_id} — {row['task']} (`{commit}`, {_now()[:10]})" + (f": {_escape(note)}" if note else "")
+        if not self._recorded(task_id, commit):
+            if task_id in self.archived:
+                raise HelperError(f"{task_id} already archived with a different commit")
+            head = ARCHIVE_HEAD
+            if archive.is_file() and archive.stat().st_size:
+                with archive.open("rb") as prior:
+                    prior.seek(-1, 2)
+                    head = "" if prior.read(1) == b"\n" else "\n"
+            with archive.open("a", encoding="utf-8", newline="\n") as handle:
+                handle.write(head + line + "\n")
+            self.archived.append(task_id)
+        del self.lines[row["line"]]
+        try:
+            self._write()
+        finally:
+            self.__init__(self.dir)
+        self.task_file(task_id).unlink(missing_ok=True)
         return {"id": task_id, "status": "Done", "archived": True, "commit": commit, "log": line}
 
     def archive_done(self) -> list[str]:
-        """Archive every row already marked Done (journals written before automatic archiving)."""
-        done = [row for row in self.rows if status_word(row["status"]) in FINISHED]
+        """Sweep only unambiguous local completions. Leave uncommitted legacy work intact."""
         moved = []
-        for row in sorted(done, key=lambda item: -item["line"]):  # bottom-up keeps line numbers valid
-            self._archive(row, next(iter(COMMIT.findall(row["status"])), "none"))
-            moved.append(row["id"])
+        for row in reversed(self.rows):
+            proof = re.match(r"^Done\s+(?:\(`([0-9a-f]{7,40})`\)|`([0-9a-f]{7,40})`)(?=\s|:|$)", row["status"])
+            if not proof or not _valid_id(row["id"]) or sum(r["id"] == row["id"] for r in self.rows) != 1:
+                continue
+            commit = proof[1] or proof[2]
+            if _verified(self.dir, commit):
+                self._archive(row, commit)
+                moved.append(row["id"])
         return moved[::-1]
 
 
@@ -226,7 +313,7 @@ def check(journal: Journal, repo: Path) -> dict[str, list[str]]:
     seen: set[str] = set()
     for row in journal.rows:
         task_id = row["id"]
-        if not TASK_ID.fullmatch(task_id):
+        if not _valid_id(task_id):
             errors.append(f"{task_id}: invalid id")
         if task_id in seen:
             errors.append(f"{task_id}: duplicate id")

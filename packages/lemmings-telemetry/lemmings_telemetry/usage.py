@@ -62,8 +62,8 @@ def _lines(path: Path) -> Iterable[dict[str, Any]]:
 def collect(projects: Path, repo: Path | None, since: datetime | None, prices: dict[str, Any] | None = None) -> dict[str, Any]:
     slug = project_slug(repo) if repo else ""
     directories = [item for item in projects.iterdir() if item.is_dir() and (not slug or item.name.startswith(slug))] if projects.is_dir() else []
-    calls: dict[str, str] = {}      # Agent tool_use id -> subagent_type
-    started: dict[str, str] = {}    # agentId -> subagent_type
+    calls: dict[str, tuple[str, int | None]] = {}      # Agent tool_use id -> subagent_type
+    started: dict[str, tuple[str, int | None]] = {}    # agentId -> subagent_type
     files = [path for directory in directories for path in directory.rglob("*.jsonl")]
     for path in files:
         if "subagents" in path.parts:
@@ -74,7 +74,10 @@ def collect(projects: Path, repo: Path | None, since: datetime | None, prices: d
                 if not isinstance(block, dict):
                     continue
                 if block.get("type") == "tool_use" and block.get("name") == "Agent":
-                    calls[block.get("id", "")] = str((block.get("input") or {}).get("subagent_type") or "general-purpose")
+                    params = block.get("input") or {}
+                    prompt = params.get("prompt")
+                    size = len(prompt.encode("utf-8")) if isinstance(prompt, str) else None
+                    calls[block.get("id", "")] = (str(params.get("subagent_type") or "general-purpose"), size)
                 elif block.get("type") == "tool_result" and block.get("tool_use_id") in calls:
                     found = AGENT_ID.search(_text(block.get("content")))
                     if found:
@@ -86,7 +89,7 @@ def collect(projects: Path, repo: Path | None, since: datetime | None, prices: d
         if "subagents" not in path.parts:
             continue
         agent = path.stem.removeprefix("agent-")
-        kind = started.get(agent, "unknown")
+        kind, size = started.get(agent, ("unknown", None))
         task, requests, spend, peak, models = None, 0, 0.0, 0, set()
         for entry in _lines(path):
             message = entry.get("message") or {}
@@ -108,6 +111,9 @@ def collect(projects: Path, repo: Path | None, since: datetime | None, prices: d
         if not requests:
             continue
         row = tasks[task or "(no Task line)"]
+        for group in (row, kinds[kind]):
+            group["promptBytes"] = group.get("promptBytes", 0) + (size or 0)
+            group["promptMissing"] = group.get("promptMissing", 0) + int(size is None)
         row["agents"] += 1
         row["requests"] += requests
         row["peakContext"] = max(row["peakContext"], peak)
@@ -130,13 +136,13 @@ def collect(projects: Path, repo: Path | None, since: datetime | None, prices: d
 def render(report: dict[str, Any], top: int) -> str:
     lines = [f"Subagents: {report['subagents']}, estimated ${report['estimatedUsd']}. Outside lemmings-*: "
              f"{report['outsideLemmings']['agents']} agents, ${report['outsideLemmings']['estimatedUsd']} "
-             f"({report['outsideLemmings']['share']:.0%}).", "", "| Task | Agents | Requests | Peak context | Models | Est. $ |",
-             "| --- | ---: | ---: | ---: | --- | ---: |"]
+             f"({report['outsideLemmings']['share']:.0%}).", "", "| Task | Agents | Requests | Peak context | Prompt B | Models | Est. $ |",
+             "| --- | ---: | ---: | ---: | ---: | --- | ---: |"]
     for name, row in list(report["byTask"].items())[:top]:
-        lines.append(f"| {name} | {row['agents']} | {row['requests']} | {row['peakContext'] // 1000}k | {', '.join(row['models'])} | {row['estimatedUsd']} |")
-    lines += ["", "| Agent type | Agents | Requests | Est. $ |", "| --- | ---: | ---: | ---: |"]
+        lines.append(f"| {name} | {row['agents']} | {row['requests']} | {row['peakContext'] // 1000}k | {row['promptBytes']} | {', '.join(row['models'])} | {row['estimatedUsd']} |")
+    lines += ["", "| Agent type | Agents | Requests | Prompt B | Est. $ |", "| --- | ---: | ---: | ---: | ---: |"]
     for name, row in report["byAgentType"].items():
-        lines.append(f"| {name} | {row['agents']} | {row['requests']} | {row['estimatedUsd']} |")
+        lines.append(f"| {name} | {row['agents']} | {row['requests']} | {row['promptBytes']} | {row['estimatedUsd']} |")
     return "\n".join(lines) + "\n"
 
 

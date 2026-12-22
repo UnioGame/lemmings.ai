@@ -1,6 +1,8 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
+from unittest.mock import patch
 
 from support import ROOT, HermeticTest, git
 
@@ -18,6 +20,79 @@ class TaskJournalTests(HermeticTest):
 
     def journal(self):
         return tasks.Journal(self.dir)
+
+    def test_context_reads_no_other_card_or_unneeded_archive(self):
+        journal = self.journal()
+        journal.add("P-1", "Secret", "", "", "", "Goal: OTHER")
+        journal.add("P-2", "Current", "", "", "1", "Task: P-2\nGoal: выбранная")
+        journal.add("P-3", "Outside", "", "", "", "Goal: HIDDEN")
+        for name in ("P-1", "P-3", "ARCHIVE"):
+            (self.dir / f"{name}.md").write_bytes(b"\xff")
+        with (self.dir / "P-2.md").open("a", encoding="utf-8") as out:
+            out.write("PRIVATE\n" * 5000)
+        got = tasks.context(self.dir, "P-2")
+        self.assertEqual({"id": "P-2", "status": "Not started", "brief": "Task: P-2\nGoal: выбранная",
+                          "briefBytes": len("Task: P-2\nGoal: выбранная".encode()),
+                          "dependencies": {"P-1": "Not started"}}, got)
+        with self.assertRaises(HelperError):
+            tasks.context(self.dir, "../P-2")
+
+    def test_context_resolves_only_direct_archived_and_unknown_ids(self):
+        self.journal().add("P-1", "A", "", "", "", "")
+        self.journal().add("P-2", "B", "", "", "1, P-9", "Task: P-2\nGoal: target")
+        self.journal().update("P-1", "Done", commit=git(self.repo, "rev-parse", "HEAD"))
+        self.assertEqual({"P-1": "Done", "P-9": "Unknown"}, tasks.context(self.dir, "P-2")["dependencies"])
+
+    def test_mutations_archive_only_proven_canonical_done_rows(self):
+        sha = git(self.repo, "rev-parse", "--short", "HEAD")
+        journal = self.journal()
+        for i in range(1, 5):
+            journal.add(f"P-{i}", "Work", "", "", "", "")
+        for row, status in zip(journal.rows, (f"Done (`{sha}`)", f"Done, not committed: `{sha}`", "Done `deadbee`", "Done")):
+            journal.lines[row["line"]] = journal.lines[row["line"]].rsplit("|", 2)[0] + f"| {status} |"
+        journal._write()
+        got = self.journal().add("P-5", "New", "", "", "1", "")
+        self.assertEqual(["P-1"], got["autoArchived"])
+        self.assertEqual(["P-2", "P-3", "P-4", "P-5"], [r["id"] for r in self.journal().rows])
+        self.assertTrue(all((self.dir / f"P-{i}.md").exists() for i in range(2, 6)))
+        self.assertEqual([], self.journal().archive_done())
+        with self.assertRaises(HelperError):
+            self.journal().update("P-3", "Done", commit="deadbee")
+        package = self.make_repo("package", {"other.txt": "other"})
+        other = git(package, "rev-parse", "HEAD")
+        with self.assertRaises(HelperError):
+            self.journal().update("P-4", "Done", commit=other)
+        self.journal().update("P-4", "Done", commit=other, commit_repo=package)
+        self.assertFalse((self.dir / "P-4.md").exists())
+
+    def test_archive_failures_are_recoverable(self):
+        sha = git(self.repo, "rev-parse", "HEAD")
+        journal = self.journal()
+        journal.add("P-1", "Work", "", "", "", "")
+        card = self.dir / "P-1.md"
+        archive = self.dir / "ARCHIVE.md"
+        archive.mkdir()
+        with self.assertRaises(OSError):
+            journal.update("P-1", "Done", commit=sha)
+        self.assertTrue(card.is_file())
+        self.assertEqual("P-1", self.journal().find("P-1")["id"])
+        archive.rmdir()
+        with patch.object(Path, "replace", side_effect=OSError("index locked")), self.assertRaises(OSError):
+            journal.update("P-1", "Done", commit=sha)
+        self.assertTrue(card.is_file())
+        self.assertEqual("P-1", self.journal().find("P-1")["id"])
+        unlink = Path.unlink
+        def locked(path, **kwargs):
+            if path == card:
+                raise OSError("file locked")
+            return unlink(path, **kwargs)
+        with patch.object(Path, "unlink", locked), self.assertRaises(OSError):
+            self.journal().update("P-1", "Done", commit=sha)
+        self.assertEqual([], self.journal().rows)
+        self.assertTrue(card.is_file())
+        self.journal().update("P-1", "Done", commit=sha)
+        self.assertFalse(card.exists())
+        self.assertEqual(1, archive.read_text(encoding="utf-8").count("- P-1 —"))
 
     def test_add_update_and_next_wave(self):
         brief = self.tmp / "brief.md"
@@ -126,6 +201,9 @@ class TaskJournalTests(HermeticTest):
 
         self.assertEqual(0, run("add", "T-01", "--title", "First", "--who", "W")[0])
         self.assertEqual(0, run("update", "T-01", "--status", "In progress", "--note", "codex-worker on task/t-01")[0])
+        code, current = run("context", "T-01")
+        self.assertEqual((0, "In progress", {}), (code, current["status"], current["dependencies"]))
+        self.assertNotIn("## Log", current["brief"])
         code, listing = run("list")
         self.assertEqual({"In progress": 1}, listing["counts"])
         code, outcome = run("check")

@@ -96,10 +96,10 @@ The manager, and only the manager, records every task in `docs/tasks/`. The jour
 | NCORE-15b | Cells: CPU cost and scope-change errors | network + server | W (custom-worker → custom-worker-strong) | 15 | In review (`864161b`) — details |
 
 - **Index.** `TASKS.md` is the only place with status. A status starts with `Not started`, `In progress`, `In review`, `Repair N`, `Escalated`, `Done`, `Deferred`, or `Blocked`. `Done` always names a commit and archives the task: its row and file are removed and one line goes to `ARCHIVE.md`, so the journal holds only live work.
-- **Task file.** Each task has its own `<ID>.md` with the brief (which the worker receives as-is), a timestamped log line for every status change, and the evidence. The manager reads it only when working on that task, so the context stays small as the project grows.
+- **Task file.** `tasks context <ID>` returns one `## Brief` body and direct dependency states. The log and evidence stay in the journal. Successful writes also archive earlier Done rows with a verified completion SHA. Use `--commit-repo` for a package completion.
 - **Next wave.** Dependencies drive the next wave: the not-started tasks whose dependencies are Done.
-- **Resuming.** After a session ends, the manager resumes from the index.
-- **Without Python**, the journal is plain Markdown edits. With Python, `lemmings tasks add|update|archive|next|list|check` makes the edits deterministic and validates ids, dependencies, statuses, commits, and index–log consistency. See [references/tasks.md](skills/lemmings/references/tasks.md).
+- **Resuming.** Select only the requested task ID. Prepare a native assignment with `lemmings brief prepare <file> --agent codex-worker --manager codex`. Pass its `spawn` fields and a unique task name to `spawn_agent`. Always use `fork_turns="none"` on Codex, including reviews and escalations.
+- **Without Python**, the journal is plain Markdown edits. With Python, `lemmings tasks context|add|update|archive|next|list|check` makes the edits deterministic and validates ids, dependencies, statuses, commits, and index–log consistency. See [references/tasks.md](skills/lemmings/references/tasks.md).
 
 ### Decomposition and execution
 
@@ -206,7 +206,7 @@ Telemetry is offline and optional. It never runs during the task and never adds 
 | Source | Recorded in | Read by |
 | --- | --- | --- |
 | Cross-host runs (`lemmings dispatch`) | `<git-common-dir>/lemmings/runs/<id>/result.json`: role, host, requested and observed model, verdict, tokens, time, fallback | `lemmings-telemetry` |
-| Native subagents (the default) | Only the host's own transcripts (Claude Code `~/.claude/projects/`, Codex `~/.codex/sessions/`, Antigravity `~/.gemini/antigravity/brain/`) | Not yet summarized |
+| Native subagents (the default) | Prepared message size and available host telemetry | `brief prepare` and `lemmings-telemetry usage` for Claude |
 | Task journal | `docs/tasks/TASKS.md` and `<ID>.md` logs: status, repairs, escalations, lead time | `lemmings-telemetry`, `lemmings tasks list` |
 | Benchmark runs | `observation.json` in the benchmark repository | `lemmings_bench report` |
 
@@ -219,7 +219,7 @@ pip install ./packages/lemmings-telemetry
 lemmings-telemetry --repo . --days 30
 ```
 
-Token usage of native subagents is not recorded yet. Parsing host transcripts is on the [roadmap](Documentation~/tasks/ROADMAP.md).
+Dispatch reports record the brief size, full prompt size and bytes sent over all attempts. Offline reports count missing measurements separately. Native preparation returns the message size. After a successful spawn use `brief sent` on the same assignment to record its size without storing the text. The usage report measures available Claude agent prompts. Native Codex host-added context and token use are outside these measurements.
 
 ## Development
 

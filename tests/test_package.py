@@ -21,7 +21,7 @@ class PackageTests(HermeticTest):
         import install
         import lemmings
         versions.update(helper=lemmings.__version__, installer=install.VERSION)
-        self.assertEqual({"6.10.0"}, set(versions.values()), versions)
+        self.assertEqual({"6.11.0"}, set(versions.values()), versions)
 
     def test_agent_toml_is_generated_from_markdown(self):
         process = subprocess.run([sys.executable, str(ROOT / "scripts" / "build_agents.py"), "--check"],
@@ -49,6 +49,13 @@ class PackageTests(HermeticTest):
             self.assertRegex(skill, rf"## {number}\. {stage}")
             self.assertIn(f"**{number}. {stage}**", readme)
         self.assertIn("```mermaid", readme)
+
+    def test_manager_isolates_native_agents_and_scopes_discovery(self):
+        skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn('fork_turns="none"', skill)
+        self.assertIn('tasks context <ID>', skill)
+        self.assertIn('brief prepare', skill)
+        self.assertNotIn('Continue unfinished rows', skill)
 
     def test_auto_is_the_default_mode(self):
         text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
@@ -93,5 +100,5 @@ class PackageTests(HermeticTest):
         process = subprocess.run([sys.executable, str(SKILL / "scripts" / "run.py"), "doctor", "--repo", str(repo)],
                                  capture_output=True, text=True, encoding="utf-8")
         result = json.loads(process.stdout)
-        self.assertEqual("6.10.0", result["version"])
+        self.assertEqual("6.11.0", result["version"])
         self.assertEqual({"worker", "reviewer", "explorer"}, {row["role"] for row in result["agents"]})

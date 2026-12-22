@@ -83,6 +83,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     journal = commands.add_parser("tasks", help="task journal: index table plus one file per task").add_subparsers(
         dest="action", required=True)
+    context = journal.add_parser("context", parents=[common], help="current brief and direct dependency states only")
+    context.add_argument("id")
     add = journal.add_parser("add", parents=[common], help="add a Not started row and its task file")
     add.add_argument("id")
     add.add_argument("--title", required=True)
@@ -95,6 +97,7 @@ def build_parser() -> argparse.ArgumentParser:
     update.add_argument("--status", required=True, help=", ".join(tasks.STATUSES) + " (e.g. 'Repair 2')")
     update.add_argument("--note", default="", help="short result or reason")
     update.add_argument("--commit", help="commit SHA that proves the step")
+    update.add_argument("--commit-repo", help="Git repository containing the completion commit")
     update.add_argument("--who", help="replace the Who cell, e.g. 'W (custom-worker -> custom-worker-strong)'")
     journal.add_parser("archive", parents=[common], help="move rows already marked Done into ARCHIVE.md and delete their task files")
     journal.add_parser("check", parents=[common], help="validate ids, dependencies, statuses, commits, and logs")
@@ -104,6 +107,12 @@ def build_parser() -> argparse.ArgumentParser:
     draft = commands.add_parser("brief", help="the brief format").add_subparsers(dest="action", required=True)
     verify = draft.add_parser("check", parents=[common], help="advisory size and shape check of a brief; never blocks")
     verify.add_argument("file", help="Markdown brief file, or - for stdin")
+    for action, help_text in (("prepare", "prepare a fresh native agent's message"),
+                              ("sent", "record the exact native assignment after a successful launch")):
+        native = draft.add_parser(action, parents=[common], help=help_text)
+        native.add_argument("file", help="Markdown brief file, or - for stdin")
+        native.add_argument("--agent", required=True)
+        native.add_argument("--manager", choices=agents.MANAGERS, default="codex")
     draft.add_parser("template", help="print an empty brief")
 
     check = commands.add_parser("scope", parents=[common], help="check changed paths against owned/forbidden rules")
@@ -125,6 +134,16 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--timeout", type=int, default=dispatch.DEFAULT_TIMEOUT)
     run.add_argument("--dry-run", action="store_true", help="print the command lines without running them")
     return parser
+
+
+def read_brief(file: str, repo: Path) -> str:
+    if file == "-":
+        return brief.extract(sys.stdin)
+    path = Path(file).resolve()
+    root = toplevel(repo)
+    directory = tasks.tasks_dir(root, load_config(root)).resolve()
+    with path.open(encoding="utf-8-sig") as stream:
+        return brief.extract(stream, journal=path.parent == directory and path.suffix.lower() == ".md")
 
 
 def run(args: argparse.Namespace) -> dict[str, Any]:
@@ -150,13 +169,17 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         return {"ok": not outcome["stale"], **outcome}
     if args.command == "tasks":
         root = toplevel(repo)
-        journal = tasks.Journal(tasks.tasks_dir(root, load_config(root)))
+        directory = tasks.tasks_dir(root, load_config(root))
+        if args.action == "context":
+            return {"ok": True, **tasks.context(directory, args.id)}
+        journal = tasks.Journal(directory)
         if args.action == "add":
-            text = Path(args.brief).read_text(encoding="utf-8-sig") if args.brief else ""
+            text = read_brief(args.brief, repo) if args.brief else brief.template(args.id)
             outcome = journal.add(args.id, args.title, args.where, args.who, args.depends, text)
             return {"ok": True, **outcome, "briefWarnings": brief.check(text, load_config(root))["warnings"]}
         if args.action == "update":
-            return {"ok": True, **journal.update(args.id, args.status, args.note, args.commit, args.who)}
+            return {"ok": True, **journal.update(args.id, args.status, args.note, args.commit, args.who,
+                                                  Path(args.commit_repo) if args.commit_repo else root)}
         if args.action == "archive":
             return {"ok": True, "archived": journal.archive_done()}
         if args.action == "check":
@@ -168,14 +191,19 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     if args.command == "brief":
         if args.action == "template":
             return {"ok": True, "template": brief.template()}
-        text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8-sig")
-        return brief.check(text, load_config(toplevel(repo)))
+        text = read_brief(args.file, repo)
+        config = load_config(toplevel(repo))
+        if args.action == "sent":
+            return dispatch.record_native(toplevel(repo), args.agent, args.manager, text)
+        if args.action == "prepare":
+            return dispatch.prepare_native(config, args.agent, args.manager, text)
+        return brief.check(text, config)
     if args.command == "scope":
         root = toplevel(repo)
         paths = scope.changed_paths(root, args.base, args.head, worktree=args.worktree)
         violations = scope.check_scope(paths, args.owned, args.forbidden)
         return {"ok": not violations, "changedPaths": paths, "violations": violations}
-    text = sys.stdin.read() if args.brief == "-" else Path(args.brief).read_text(encoding="utf-8-sig")
+    text = read_brief(args.brief, repo)
     if not args.role and not args.agent:
         raise HelperError("dispatch needs a role or --agent")
     return dispatch.dispatch(repo, args.role, text, agent=args.agent, manager=args.manager, cwd=Path(args.cwd) if args.cwd else None, host=args.host,

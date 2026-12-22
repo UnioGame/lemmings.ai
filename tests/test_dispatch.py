@@ -1,9 +1,10 @@
 import json
 import os
 import sys
+import subprocess
 from pathlib import Path
 
-from support import HermeticTest
+from support import HermeticTest, ROOT
 
 from lemmings import dispatch
 from lemmings.gitutil import HelperError
@@ -38,6 +39,61 @@ class DispatchTests(HermeticTest):
     def calls(self):
         path = self.tmp / "calls.jsonl"
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+    def test_prepare_all_native_roles_and_cli_stdin(self):
+        source = "# INTERNAL\n## Brief\nTask: P-1\nGoal: целевое\n## Log\nPRIVATE\n## Evidence\nSECRET"
+        for role in ("worker", "reviewer", "explorer"):
+            output = dispatch.prepare_native({}, f"codex-{role}", "codex", source)
+            self.assertEqual({"agent_type": f"lemmings-codex-{role}", "fork_turns": "none",
+                              "message": "Task: P-1\nGoal: целевое"}, output["spawn"])
+            self.assertEqual(len(output["spawn"]["message"].encode()), output["promptBytes"])
+        self.assertNotIn("fork_turns", dispatch.prepare_native({}, "claude-worker", "claude", source)["spawn"])
+        with self.assertRaises(HelperError):
+            dispatch.prepare_native({}, "claude-worker", "codex", source)
+        cli = [sys.executable, str(ROOT / "skills/lemmings/scripts/run.py")]
+        result = subprocess.run([*cli, "brief", "prepare", "-", "--agent", "codex-worker", "--repo", str(self.repo)],
+                                input=source.encode(), capture_output=True, check=True)
+        self.assertEqual("none", json.loads(result.stdout)["spawn"]["fork_turns"])
+        self.assertNotIn(b"PRIVATE", result.stdout)
+        self.assertEqual([], self.calls())
+
+    def test_native_record_only_after_send_never_retains_body(self):
+        from lemmings_telemetry.report import load_runs, summarize
+        source = "## Brief\nGoal: пример\n## Log\nSECRET"
+        runs = self.repo / ".git/lemmings/runs"
+        prepared = dispatch.prepare_native({}, "codex-worker", "codex", source)
+        self.assertFalse(runs.exists())
+        outcome = dispatch.record_native(self.repo, "codex-worker", "codex", source)
+        self.assertEqual(prepared["promptBytes"], outcome["sentPromptBytes"])
+        row = summarize(load_runs(runs))["routes"][0]
+        self.assertEqual((1, 0, 1), (row["nativeSent"], row["completed"], row["runs"]))
+        files = [p for p in runs.rglob("*") if p.is_file()]
+        self.assertEqual(["result.json"], [p.name for p in files])
+        self.assertNotIn("Goal", files[0].read_text(encoding="utf-8"))
+
+    def test_cli_and_api_send_only_projected_text_and_measure_real_input(self):
+        self.configure({"worker": {"host": "codex", "model": "gpt-6-luna"}})
+        body = "Task: P-1\nGoal: пример"
+        text = "# PRIVATE\n## Brief\n" + body + "\n## Log\nHIDDEN\n## Evidence\n" + "X" * 18000
+        card = self.repo / "card.md"
+        card.write_text(text, encoding="utf-8-sig")
+        run = [sys.executable, str(ROOT / "skills/lemmings/scripts/run.py"), "dispatch", "worker",
+               "--repo", str(self.repo), "--brief", str(card)]
+        result = json.loads(subprocess.check_output(run))
+        self.assertTrue(result["ok"])
+        prompt = self.calls()[0]["prompt"]
+        self.assertEqual(dispatch.PREAMBLE["worker"] + "\n\n" + body + "\n", prompt)
+        self.assertEqual(len(body.encode()), result["briefBytes"])
+        self.assertEqual(len(prompt.encode()), result["promptBytes"])
+        self.assertEqual(len(prompt.encode()), result["sentPromptBytes"])
+        folder = Path(result["runDir"])
+        self.assertEqual(prompt.encode(), (folder / "brief.md").read_bytes())
+        self.assertEqual(result, json.loads((folder / "result.json").read_bytes()))
+        self.assertTrue(dispatch.dispatch(self.repo, "worker", text)["ok"])
+        self.assertEqual(prompt, self.calls()[1]["prompt"])
+        with self.assertRaises(HelperError):
+            dispatch.dispatch(self.repo, "worker", "## Log\nSECRET")
+        self.assertEqual(2, len(self.calls()))
 
     def test_native_role_is_not_dispatched(self):
         self.configure({})
@@ -83,6 +139,8 @@ class DispatchTests(HermeticTest):
         self.assertEqual("gemini-4-neon", args[args.index("--model") + 1])
         self.assertEqual("high", args[args.index("--effort") + 1])
         sent = json.loads(self.calls()[0]["prompt"])
+        self.assertEqual(len(sent["message"]["content"].encode()), result["promptBytes"])
+        self.assertEqual(len(self.calls()[0]["prompt"].encode()), result["attempts"][0]["stdinBytes"])
         self.assertEqual("user", sent["event"])
         self.assertIn("Goal: review the diff", sent["message"]["content"])
 
@@ -115,6 +173,7 @@ class DispatchTests(HermeticTest):
         result = dispatch.dispatch(self.repo, "reviewer", "Goal: x")
         self.assertTrue(result["ok"], result)
         self.assertTrue(result["fallbackUsed"])
+        self.assertEqual(sum(len(call["prompt"].encode()) for call in self.calls()), result["sentPromptBytes"])
         self.assertEqual("codex", result["host"])
         self.assertEqual("exit code 3", result["attempts"][0]["error"])
 
@@ -162,6 +221,7 @@ class DispatchTests(HermeticTest):
         self.configure({"reviewer": {"host": "codex"}})
         result = dispatch.dispatch(self.repo, "reviewer", "Goal: x", dry_run=True)
         self.assertEqual("dry-run", result["status"])
+        self.assertEqual(0, result["sentPromptBytes"])
         self.assertEqual([], self.calls())
         self.assertFalse((self.repo / ".git" / "lemmings" / "runs").exists())
 

@@ -17,7 +17,7 @@ class TelemetryTests(HermeticTest):
             "verdict": "ChangesRequested", "elapsedSeconds": 10, "usage": {"input_tokens": 100, "output_tokens": 20}})
         self.write_run("20260921T110000Z-reviewer-bbbbbb", {
             "role": "reviewer", "host": "claude", "requestedModel": "opus", "status": "completed",
-            "verdict": "Accepted", "fallbackUsed": True, "elapsedSeconds": 5, "usage": None})
+            "verdict": "Accepted", "promptBytes": 500, "sentPromptBytes": 1000, "fallbackUsed": True, "elapsedSeconds": 5, "usage": None})
         self.write_run("20260921T120000Z-worker-cccccc", {"role": "worker", "status": "dry-run"})
         (self.tmp / "runs" / "broken").mkdir()
         (self.tmp / "runs" / "broken" / "result.json").write_text("{", encoding="utf-8")
@@ -25,6 +25,8 @@ class TelemetryTests(HermeticTest):
         self.assertEqual(2, summary["totalRuns"])
         row = summary["routes"][0]
         self.assertEqual((1, 1, 1, 1), (row["accepted"], row["changesRequested"], row["fallbacks"], row["usageMissing"]))
+        self.assertEqual((500, 1000, 1), (row["promptBytes"], row["sentPromptBytes"], row["promptMissing"]))
+        self.assertIn("| 500 | 1000 | 1 |", render_markdown(summary))
         self.assertEqual({"inputTokens": 100, "outputTokens": 20}, row["tokens"])
         self.assertIn("| reviewer | claude | opus | 2 |", render_markdown(summary))
 
@@ -65,7 +67,7 @@ class UsageTests(HermeticTest):
         base = projects / project_slug(repo) / "session1"
         self.transcript(projects / project_slug(repo) / "session1.jsonl",
                         {"message": {"content": [{"type": "tool_use", "id": "t1", "name": "Agent",
-                                                  "input": {"subagent_type": "lemmings-claude-worker", "prompt": "x"}},
+                                                  "input": {"subagent_type": "lemmings-claude-worker", "prompt": "пример"}},
                                                  {"type": "tool_use", "id": "t2", "name": "Agent",
                                                   "input": {"subagent_type": "general-purpose", "prompt": "y"}}]}},
                         {"message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "agentId: aaa1"},
@@ -79,6 +81,8 @@ class UsageTests(HermeticTest):
         report = collect(projects, repo, None)
         self.assertEqual(2, report["subagents"])
         self.assertEqual(1, report["byTask"]["FK-7"]["requests"])  # the duplicated message counts once
+        self.assertEqual(len("пример".encode()), report["byTask"]["FK-7"]["promptBytes"])
+        self.assertEqual(len("пример".encode()), report["byAgentType"]["lemmings-claude-worker"]["promptBytes"])
         self.assertEqual(200010, report["byTask"]["FK-7"]["peakContext"])
         self.assertEqual(1, report["outsideLemmings"]["agents"])
         self.assertIn("(no Task line)", report["byTask"])

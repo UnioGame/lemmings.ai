@@ -20,6 +20,27 @@ Stop: done when the check passes; blocked when Unity is locked
 
 
 class BriefTests(HermeticTest):
+    def test_extract_stops_before_log_and_preserves_fenced_headings(self):
+        def card():
+            yield "\ufeff# private"
+            yield "## Brief"
+            yield "Goal: visible"
+            yield "~~~text"
+            yield "## Log"
+            yield "~~~"
+            yield "## Evidence"
+            self.fail("read past evidence heading")
+        self.assertEqual("Goal: visible\n~~~text\n## Log\n~~~", brief.extract(card(), journal=True))
+        self.assertEqual(len(GOOD.strip().encode()), brief.check("## Brief\n" + GOOD + "## Log\n" + "x" * 20000)["bytes"])
+
+    def test_ambiguous_journals_do_not_fall_back_to_raw_text(self):
+        for text in ("## Log\nx", "## Brief\n## Evidence\nx", "## Brief\nA\n## Brief\nB",
+                     "Task: A\nTask: B", "## Brief\n~~~\n## Log\nx"):
+            with self.subTest(text=text), self.assertRaises(HelperError):
+                brief.extract(text.splitlines())
+        with self.assertRaises(HelperError):
+            brief.extract(["unstructured notes"], journal=True)
+
     def test_template_passes_its_own_check(self):
         outcome = brief.check(brief.template("FK-2"))
         self.assertEqual([], outcome["warnings"])

@@ -53,6 +53,7 @@ def load_runs(directory: Path, since: datetime | None = None) -> list[dict[str, 
 
 def summarize(runs: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     groups: dict[str, dict[str, Any]] = defaultdict(lambda: {
+        "promptBytes": 0, "sentPromptBytes": 0, "promptMissing": 0, "nativeSent": 0,
         "runs": 0, "completed": 0, "failed": 0, "modelMismatch": 0, "fallbacks": 0,
         "accepted": 0, "changesRequested": 0, "elapsedSeconds": 0.0, "tokens": defaultdict(int), "usageMissing": 0})
     for run in runs:
@@ -61,6 +62,12 @@ def summarize(runs: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         key = f"{run.get('role')}|{run.get('host') or '-'}|{run.get('requestedModel') or 'default'}"
         group = groups[key]
         group["runs"] += 1
+        group["nativeSent"] += run.get("status") == "native-sent"
+        if run.get("promptBytes") is None:
+            group["promptMissing"] += 1
+        else:
+            group["promptBytes"] += run["promptBytes"]
+            group["sentPromptBytes"] += run.get("sentPromptBytes", run["promptBytes"])
         group["completed"] += run.get("status") == "completed"
         group["failed"] += run.get("status") in {"failed", "empty-report"}
         group["modelMismatch"] += run.get("status") == "model-mismatch"
@@ -128,14 +135,15 @@ def summarize_tasks(directory: Path) -> dict[str, Any] | None:
 
 
 def render_markdown(summary: Mapping[str, Any]) -> str:
-    lines = ["| Role | Host | Model | Runs | Completed | Failed | Mismatch | Fallback | Accepted | Changes | Seconds | Input | Output |",
-             "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    lines = ["| Role | Host | Model | Runs | Completed | Failed | Mismatch | Fallback | Accepted | Changes | Seconds | Input | Output | Prompt B | Sent B | Unmeasured | Native sends |",
+             "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for row in summary["routes"]:
         tokens = row["tokens"]
         lines.append(f"| {row['role']} | {row['host']} | {row['model']} | {row['runs']} | {row['completed']} | "
                      f"{row['failed']} | {row['modelMismatch']} | {row['fallbacks']} | {row['accepted']} | "
                      f"{row['changesRequested']} | {row['elapsedSeconds']} | {tokens.get('inputTokens', '-')} | "
-                     f"{tokens.get('outputTokens', '-')} |")
+                     f"{tokens.get('outputTokens', '-')} | {row['promptBytes']} | {row['sentPromptBytes']} | "
+                     f"{row['promptMissing']} | {row['nativeSent']} |")
     journal = summary.get("taskJournal")
     if journal:
         counts = ", ".join(f"{name}: {count}" for name, count in sorted(journal["counts"].items()))

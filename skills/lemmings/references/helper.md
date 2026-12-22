@@ -13,7 +13,10 @@ python .agents/skills/lemmings/scripts/run.py <command> [--repo PATH] ...
 ## brief
 
 - `brief template` prints an empty brief.
-- `brief check <file|->` prints the size and shape of a brief with `warnings`: missing sections, size over `contextPolicy.targetBytes` (default 4096) or `ceilingBytes` (default 16384), more than 5 acceptance criteria or 10 context items, pasted code, and polling instructions. It is advice for the manager and never fails.
+- `brief check <file|->` checks the projected brief. Size and shape warnings remain advisory (`contextPolicy.targetBytes` defaults to 4096 and `ceilingBytes` to 16384).
+- `brief prepare <file|-> --agent <name> --manager codex` returns `spawn.agent_type`, `spawn.message`, `spawn.fork_turns` set to `none` for Codex and the UTF-8 `promptBytes` of that message. Supply a unique task name when spawning. Preparation launches nothing.
+- After a successful native launch, `brief sent <file|-> --agent <name> --manager codex` records the byte count of that same message once. Use the unchanged brief or pipe the exact message. The result contains metadata only. A manager-confirmed send is counted separately from a completed CLI run.
+- Check, prepare and dispatch extract one `## Brief` through the next level-one or level-two heading. A standalone plain brief works outside the journal or on stdin. Cards in the journal directory require a marked brief. Empty, ambiguous or malformed inputs fail without sending their contents.
 
 ## agents
 
@@ -49,7 +52,7 @@ Runs one agent (by name, or the role's default) in a fresh session of another ho
 
 The result contains `status` (`completed`, `failed`, `model-mismatch`, `empty-report`, or `native` when the agent should run as a native subagent instead), `agent`, `report` (the agent's final answer), `verdict` (parsed from the reviewer's `VERDICT:` line), `observedModels`, `modelConfirmed`, `usage`, `elapsedSeconds`, `fallbackUsed`, and `runDir`. Treat `model-mismatch` as a routing error to report, not something to work around.
 
-Every run is recorded in `<git-common-dir>/lemmings/runs/<timestamp>-<role>-<agent>-<id>/` (`brief.md`, `output-N.log`, `report.md`, `result.json`). The optional `packages/lemmings-telemetry` package summarizes these logs.
+Each run stores `brief.md`, `output-N.log`, `report.md` and `result.json` under `<git-common-dir>/lemmings/runs/<id>/`. `briefBytes` measures the assignment, `promptBytes` includes the role preamble and `sentPromptBytes` sums launched attempts including retries. Each attempt records `stdinBytes` including any transport envelope. All sizes use UTF-8. Dry runs send zero bytes. These measurements exclude instructions added inside the host.
 
 ## Agents
 

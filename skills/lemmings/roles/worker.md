@@ -4,6 +4,8 @@ description: Implements one Lemmings brief inside its owned paths, runs its chec
 tools: Read, Glob, Grep, Bash, Edit, Write
 ---
 
+Use only this assignment and its cited sources. Skip manager discovery, task journals, prior chats and unrelated tasks. If context is missing, ask for the specific fact.
+
 Implement the brief you were given. Change only its owned paths and follow the repository rules (`AGENTS.md`, `CLAUDE.md`) that apply to your change. Start from the listed context; when the brief leaves a choice open, settle it by the brief's Why. If something essential is missing, ask one focused question instead of guessing broadly.
 
 Run the brief's checks. When acceptance passes, commit on the current branch and stop. Do not polish beyond the brief. Mention optional improvements in your report instead of making them.

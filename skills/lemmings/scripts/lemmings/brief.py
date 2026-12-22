@@ -7,7 +7,9 @@ nothing here blocks a dispatch.
 from __future__ import annotations
 
 import re
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
+
+from .gitutil import HelperError
 
 TARGET_BYTES = 4096
 CEILING_BYTES = 16384
@@ -35,6 +37,48 @@ def template(task_id: str = "<ID>") -> str:
     return TEMPLATE.format(task_id=task_id)
 
 
+def extract(lines: Iterable[str], *, journal: bool = False) -> str:
+    """Project one Markdown brief. Stop consuming the stream at the journal boundary."""
+    body: list[str] = []
+    section = False
+    fence = ""
+    tasks = 0
+    for line in lines:
+        line = line.rstrip("\r\n").removeprefix("\ufeff")
+        stripped = line.strip()
+        marker = re.match(r"(```+|~~~+)", stripped)
+        if fence:
+            if stripped.startswith(fence) and not stripped.rstrip(fence[0]):
+                fence = ""
+        elif marker:
+            fence = marker.group()
+        else:
+            heading = re.fullmatch(r"(#{1,2})\s+(.+?)\s*#*", stripped)
+            name = heading[2].strip().casefold() if heading else ""
+            if name == "brief":
+                if section:
+                    raise HelperError("multiple Brief sections: supply one task brief")
+                body.clear()
+                section = True
+                tasks = 0
+                continue
+            if (heading and section) or re.fullmatch(r"#{1,6}\s+(?:log|evidence)\s*#*", stripped, re.I):
+                if not section:
+                    raise HelperError("journal has no ## Brief section")
+                break
+            if stripped.startswith("Task:"):
+                tasks += 1
+                if tasks > 1:
+                    raise HelperError("multiple tasks: supply one task brief")
+        body.append(line)
+    if journal and not section:
+        raise HelperError("task file needs a ## Brief section; isolate its current brief first")
+    text = "\n".join(body).strip()
+    if not text or fence:
+        raise HelperError("empty brief or unclosed code fence")
+    return text
+
+
 def policy(config: Mapping[str, Any] | None) -> dict[str, int]:
     """Advisory sizes from `.agents/lemmings.json` → `contextPolicy` (targetBytes, ceilingBytes)."""
     raw = (config or {}).get("contextPolicy") or {}
@@ -44,6 +88,7 @@ def policy(config: Mapping[str, Any] | None) -> dict[str, int]:
 
 
 def check(text: str, config: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    text = extract(text.splitlines())
     sizes = policy(config)
     size = len(text.encode("utf-8"))
     blocks: dict[str, list[str]] = {}
