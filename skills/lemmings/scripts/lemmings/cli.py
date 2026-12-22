@@ -172,7 +172,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         directory = tasks.tasks_dir(root, load_config(root))
         if args.action == "context":
             return {"ok": True, **tasks.context(directory, args.id)}
-        journal = tasks.Journal(directory)
+        journal = tasks.Journal(directory, root)
         if args.action == "add":
             text = read_brief(args.brief, repo) if args.brief else brief.template(args.id)
             outcome = journal.add(args.id, args.title, args.where, args.who, args.depends, text)

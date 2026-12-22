@@ -122,15 +122,23 @@ def context(directory: Path, task_id: str) -> dict[str, Any]:
 
 
 def _verified(repo: Path, commit: str) -> bool:
-    return git(repo, "cat-file", "-e", commit + "^{commit}", check=False).returncode == 0
+    # A ref named like a short SHA must never authorize removing a task.
+    matches = git(repo, "rev-parse", "--disambiguate=" + commit, check=False).stdout.splitlines()
+    if len(matches) != 1 or not matches[0].startswith(commit):
+        return False
+    return git(repo, "cat-file", "-t", matches[0], check=False).stdout.strip() == "commit"
 
 
 class Journal:
-    def __init__(self, directory: Path):
+    def __init__(self, directory: Path, repo: Path | None = None):
         self.dir = directory
+        self.repo = repo or directory
         self.index = directory / INDEX
+        self._reload()
+
+    def _reload(self) -> None:
         self.lines: list[str] = self.index.read_text(encoding="utf-8-sig").splitlines() if self.index.is_file() else []
-        archive = directory / ARCHIVE
+        archive = self.dir / ARCHIVE
         self.archived: list[str] = [m.group(1) for line in (archive.read_text(encoding="utf-8").splitlines()
                                                            if archive.is_file() else []) if (m := ARCHIVE_LINE.match(line))]
         self.rows = list(_rows(self.lines, self.index))
@@ -202,7 +210,7 @@ class Journal:
         self._write()
         path.write_text(f"# {task_id} · {title}\n\n## Brief\n\n{body}\n\n## Log\n\n- {_now()} Not started — planned\n\n"
                         "## Evidence\n", encoding="utf-8", newline="\n")
-        self.__init__(self.dir)
+        self._reload()
         return {"id": task_id, "index": str(self.index), "file": str(path), "autoArchived": self.archive_done()}
 
     def update(self, task_id: str, status: str, note: str = "", commit: str | None = None,
@@ -217,7 +225,7 @@ class Journal:
         if match.group(1) == "Done":
             if task_id not in self.archived:
                 self.find(task_id)
-            if not commit or not _verified(commit_repo or self.dir, commit):
+            if not commit or not _verified(commit_repo or self.repo, commit):
                 raise HelperError("Done needs --commit resolving to a commit; use --commit-repo for a package")
             if not any(row["id"] == task_id for row in self.rows) and self._recorded(task_id, commit):
                 self.task_file(task_id).unlink(missing_ok=True)
@@ -239,7 +247,7 @@ class Journal:
             entry += (" " if note else "") + f"`{commit}`"
         text = _append_to_log(text, entry)
         path.write_text(text, encoding="utf-8", newline="\n")
-        self.__init__(self.dir)
+        self._reload()
         return {"id": task_id, "status": status, "log": entry, "autoArchived": self.archive_done()}
 
     def _recorded(self, task_id: str, commit: str) -> bool:
@@ -268,7 +276,7 @@ class Journal:
         try:
             self._write()
         finally:
-            self.__init__(self.dir)
+            self._reload()
         self.task_file(task_id).unlink(missing_ok=True)
         return {"id": task_id, "status": "Done", "archived": True, "commit": commit, "log": line}
 
@@ -280,7 +288,7 @@ class Journal:
             if not proof or not _valid_id(row["id"]) or sum(r["id"] == row["id"] for r in self.rows) != 1:
                 continue
             commit = proof[1] or proof[2]
-            if _verified(self.dir, commit):
+            if _verified(self.repo, commit):
                 self._archive(row, commit)
                 moved.append(row["id"])
         return moved[::-1]
@@ -342,7 +350,7 @@ def check(journal: Journal, repo: Path) -> dict[str, list[str]]:
             commits = COMMIT.findall(row["status"])
             if not commits:
                 errors.append(f"{task_id}: Done needs at least one commit in backticks")
-            elif not any(git(repo, "cat-file", "-e", sha + "^{commit}", check=False).returncode == 0 for sha in commits):
+            elif not any(_verified(repo, sha) for sha in commits):
                 warnings.append(f"{task_id}: none of {', '.join(commits)} is in this repository (another repository?)")
         for target in re.findall(r"\]\(([^)#\s]+)\)", row["status"]):
             if not target.startswith(("http://", "https://")) and not (journal.dir / target).exists():

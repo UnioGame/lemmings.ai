@@ -65,6 +65,37 @@ class TaskJournalTests(HermeticTest):
         self.journal().update("P-4", "Done", commit=other, commit_repo=package)
         self.assertFalse((self.dir / "P-4.md").exists())
 
+    def test_hex_branch_or_blob_cannot_prove_completion(self):
+        git(self.repo, "branch", "deadbee")
+        blob = git(self.repo, "rev-parse", "HEAD:README.md")
+        journal = self.journal()
+        journal.add("P-1", "Work", "", "", "", "")
+        for invalid in ("deadbee", blob):
+            with self.assertRaises(HelperError):
+                journal.update("P-1", "Done", commit=invalid)
+        journal.lines[-1] = "| P-1 | Active | x | M | — | Done (`deadbee`) |"
+        journal._write()
+        self.assertEqual([], self.journal().archive_done())
+        self.assertTrue((self.dir / "P-1.md").is_file())
+        self.assertEqual("P-1", self.journal().find("P-1")["id"])
+
+    def test_external_journal_sweeps_against_configured_project(self):
+        directory = self.tmp / "outside"
+        (self.repo / ".agents").mkdir()
+        (self.repo / ".agents/lemmings.json").write_text(json.dumps({"tasks": {"dir": str(directory)}}), encoding="utf-8")
+        sha = git(self.repo, "rev-parse", "--short", "HEAD")
+        for action in ("add", "update", "archive"):
+            def run(*args):
+                return json.loads(subprocess.check_output([*RUN, "tasks", *args, "--repo", str(self.repo)]))
+            run("add", f"T-{action}", "--title", "External")
+            journal = tasks.Journal(directory, self.repo)
+            journal.lines[-1] = f"| T-{action} | Done | x | M | — | Done (`{sha}`) |"
+            journal._write()
+            result = (run("add", "T-live", "--title", "Live") if action == "add" else
+                      run("update", "T-live", "--status", "In progress") if action == "update" else run("archive"))
+            self.assertEqual([f"T-{action}"], result.get("autoArchived", result.get("archived")))
+            self.assertFalse((directory / f"T-{action}.md").exists())
+
     def test_archive_failures_are_recoverable(self):
         sha = git(self.repo, "rev-parse", "HEAD")
         journal = self.journal()
